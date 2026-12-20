@@ -1,0 +1,238 @@
+import { useEffect, useState } from 'react';
+import { Menu, Search } from 'lucide-react';
+import { useAppStore } from '@/store/useAppStore';
+import type { PublicRoute } from '@/lib/types';
+import { Sidebar } from '@/components/Sidebar';
+import { CommandPalette } from '@/components/CommandPalette';
+import { PdfReaderModal } from '@/components/PdfReaderModal';
+import { SupportPetitionModal } from '@/components/SupportPetitionModal';
+import { OnboardingModal } from '@/components/OnboardingModal';
+import { HomeView } from '@/features/home/HomeView';
+import { CoursesView } from '@/features/courses/CoursesView';
+import { QcmView } from '@/features/qcm/QcmView';
+import { CalendarView } from '@/features/calendar/CalendarView';
+import { HomeworkView } from '@/features/homework/HomeworkView';
+import { GradesView } from '@/features/grades/GradesView';
+import { MailView } from '@/features/mail/MailView';
+import { AssosView, ProjectsView, TdView } from '@/features/collab/CollabViews';
+import { ProfileView, SyncView } from '@/features/profile/ProfileViews';
+import { SettingsView } from '@/features/settings/SettingsView';
+import { AdminView, DevView } from '@/features/admin/AdminDevViews';
+import { MobileShell } from '@/features/mobile/MobileShell';
+import { decodeTransferToken } from '@/lib/mobileTransfer';
+import { LandingPage } from '@/pages/LandingPage';
+import { PrivacyPage } from '@/pages/PrivacyPage';
+import { SupportPublicPage } from '@/pages/SupportPublicPage';
+
+function parseHashRoute(): PublicRoute {
+  const h = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase();
+  if (h === 'app') return 'app';
+  if (h === 'confidentialite' || h === 'privacy') return 'privacy';
+  if (h === 'soutien' || h === 'support') return 'support';
+  return 'landing';
+}
+
+export function App() {
+  const hydrate = useAppStore((s) => s.hydrate);
+  const view = useAppStore((s) => s.view);
+  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
+  const activeQcm = useAppStore((s) => s.activeQcm);
+  const setMobileMenuOpen = useAppStore((s) => s.setMobileMenuOpen);
+  const setCmdOpen = useAppStore((s) => s.setCmdOpen);
+  const announcement = useAppStore((s) => s.announcement);
+  const simulatedRole = useAppStore((s) => s.simulatedRole);
+  const setSimulatedRole = useAppStore((s) => s.setSimulatedRole);
+  const devMobilePreview = useAppStore((s) => s.devMobilePreview);
+  const setDevMobilePreview = useAppStore((s) => s.setDevMobilePreview);
+  const receiveQrTransfer = useAppStore((s) => s.receiveQrTransfer);
+  const toast = useAppStore((s) => s.toast);
+
+  const [route, setRoute] = useState<PublicRoute>(() => parseHashRoute());
+  const [isNarrowScreen, setIsNarrowScreen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 768px)').matches : false
+  );
+
+  useEffect(() => {
+    void hydrate();
+  }, [hydrate]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 768px)');
+    const onChange = (e: MediaQueryListEvent) => setIsNarrowScreen(e.matches);
+    setIsNarrowScreen(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Auto-receive incoming QR transfer deep-links (#/app?receive=<token>)
+  useEffect(() => {
+    const checkReceive = () => {
+      const hash = window.location.hash;
+      const idx = hash.indexOf('receive=');
+      if (idx === -1) return;
+      const token = hash.slice(idx + 8).split('&')[0];
+      const res = decodeTransferToken(token);
+      if (res.ok) {
+        receiveQrTransfer(res.payload.fileIds, res.payload.sender);
+        window.location.hash = '#/app';
+      }
+    };
+    checkReceive();
+    window.addEventListener('hashchange', checkReceive);
+    return () => window.removeEventListener('hashchange', checkReceive);
+  }, [receiveQrTransfer]);
+
+  useEffect(() => {
+    const onHash = () => setRoute(parseHashRoute());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    document.body.classList.toggle('sb-collapsed', route === 'app' && sidebarCollapsed);
+    document.body.classList.toggle('in-qcm', route === 'app' && Boolean(activeQcm));
+  }, [route, sidebarCollapsed, activeQcm]);
+
+  const navigate = (next: PublicRoute) => {
+    const hashMap: Record<PublicRoute, string> = {
+      landing: '#/',
+      app: '#/app',
+      privacy: '#/confidentialite',
+      support: '#/soutien',
+    };
+    window.location.hash = hashMap[next];
+    setRoute(next);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  if (route === 'landing') {
+    return (
+      <>
+        <LandingPage
+          onOpenApp={() => navigate('app')}
+          onOpenPrivacy={() => navigate('privacy')}
+          onOpenSupport={() => navigate('support')}
+        />
+        {toast && <div className="toast">{toast}</div>}
+      </>
+    );
+  }
+
+  if (route === 'privacy') {
+    return (
+      <>
+        <PrivacyPage onBack={() => navigate('landing')} onOpenApp={() => navigate('app')} />
+        {toast && <div className="toast">{toast}</div>}
+      </>
+    );
+  }
+
+  if (route === 'support') {
+    return (
+      <>
+        <SupportPublicPage onBack={() => navigate('landing')} onOpenApp={() => navigate('app')} />
+        {toast && <div className="toast">{toast}</div>}
+      </>
+    );
+  }
+
+  // Mobile Web Companion (auto on <=768px OR explicit Dev Mobile Mode on PC)
+  if (isNarrowScreen || devMobilePreview) {
+    return (
+      <>
+        <MobileShell
+          isPcDevFrame={!isNarrowScreen && devMobilePreview}
+          onExitPcDevFrame={() => setDevMobilePreview(false)}
+          onGoLanding={() => {
+            setDevMobilePreview(false);
+            navigate('landing');
+          }}
+        />
+        <CommandPalette />
+        <PdfReaderModal />
+        <SupportPetitionModal onNavigateSupportPage={() => navigate('support')} />
+        <OnboardingModal />
+        {toast && <div className="toast">{toast}</div>}
+      </>
+    );
+  }
+
+  return (
+    <div className="app">
+      <Sidebar onGoLanding={() => navigate('landing')} />
+
+      <div className="main-col">
+        {/* Mobile top bar */}
+        <div className="mob-bar">
+          <button
+            type="button"
+            className="btn-circle sm"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Ouvrir le menu"
+          >
+            <Menu className="ic" />
+          </button>
+          <div className="sb-wordmark">
+            Better<span>Boostcamp</span>
+          </div>
+          <button
+            type="button"
+            className="btn-circle sm"
+            onClick={() => setCmdOpen(true)}
+            aria-label="Rechercher"
+          >
+            <Search className="ic" />
+          </button>
+        </div>
+
+        {announcement.active && (
+          <div
+            className={`global-banner ${
+              announcement.level === 'warn'
+                ? 'is-warn'
+                : announcement.level === 'err'
+                  ? 'is-err'
+                  : ''
+            }`}
+          >
+            <span>{announcement.text}</span>
+            <span className="mono dim" style={{ fontSize: 11 }}>Annonce officielle</span>
+          </div>
+        )}
+
+        {simulatedRole && (
+          <div className="global-banner is-warn">
+            <span>Mode aperçu Dev actif : interface affichée en tant que <strong>{simulatedRole}</strong>.</span>
+            <button type="button" className="btn btn-sm" onClick={() => setSimulatedRole(null)}>
+              Quitter l’aperçu
+            </button>
+          </div>
+        )}
+
+        <main style={{ flex: 1, minWidth: 0 }}>
+          {view === 'home' && <HomeView />}
+          {view === 'courses' && <CoursesView />}
+          {view === 'qcm' && <QcmView />}
+          {view === 'calendar' && <CalendarView />}
+          {view === 'homework' && <HomeworkView />}
+          {view === 'grades' && <GradesView />}
+          {view === 'mail' && <MailView />}
+          {view === 'td' && <TdView />}
+          {view === 'projects' && <ProjectsView />}
+          {view === 'assos' && <AssosView />}
+          {view === 'profile' && <ProfileView />}
+          {view === 'sync' && <SyncView />}
+          {view === 'settings' && <SettingsView />}
+          {view === 'admin' && <AdminView />}
+          {view === 'dev' && <DevView />}
+        </main>
+      </div>
+
+      <CommandPalette />
+      <PdfReaderModal />
+      <SupportPetitionModal onNavigateSupportPage={() => navigate('support')} />
+      <OnboardingModal />
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}

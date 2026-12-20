@@ -1,0 +1,253 @@
+import { ExternalLink, Lock, RefreshCw, ShieldCheck } from 'lucide-react';
+import { BANNERS, LOCKED_GLYPS_ASSOS, PROMO_BADGES, RINGS } from '@/adapters/seedData';
+import { useAppStore } from '@/store/useAppStore';
+
+export function ProfileView() {
+  const profile = useAppStore((s) => s.profile);
+  const updateProfile = useAppStore((s) => s.updateProfile);
+  const showToast = useAppStore((s) => s.showToast);
+
+  const banner = BANNERS.find((b) => b.id === profile.bannerId) ?? BANNERS[0];
+  const ring = RINGS.find((r) => r.id === profile.ringId) ?? RINGS[0];
+  const initials = `${profile.firstName[0] ?? 'E'}${profile.lastName[0] ?? 'C'}`.toUpperCase();
+
+  const togglePromoBadge = (b: string) => {
+    const next = profile.promoBadges.includes(b)
+      ? profile.promoBadges.filter((x) => x !== b)
+      : [...profile.promoBadges, b];
+    updateProfile({ promoBadges: next });
+  };
+
+  return (
+    <div className="page-wrap">
+      <header className="page-head">
+        <div className="page-head-left">
+          <h1 className="page-h1">Mon profil</h1>
+          <span className="muted" style={{ fontSize: 13 }}>
+            Personnalisation complète de ton espace · Aucune boutique, 100 % gratuit
+          </span>
+        </div>
+        <a
+          href="https://ece.glyps.fr/portal/home"
+          target="_blank"
+          rel="noreferrer"
+          className="btn btn-sm"
+        >
+          Glyps · Assos <ExternalLink className="ic-sm" />
+        </a>
+      </header>
+
+      <div className="equal-col">
+        {/* Live Member Card Preview */}
+        <div className="panel">
+          <div
+            className="profile-banner"
+            style={{ ['--banner-a' as string]: banner.a, ['--banner-b' as string]: banner.b }}
+          />
+          <div className="profile-avatar-lg" style={{ ['--ring' as string]: ring.color }}>
+            {initials}
+          </div>
+          <div className="panel-pad" style={{ paddingTop: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 18, fontWeight: 600 }}>
+                  {profile.firstName} {profile.lastName}
+                </span>
+                <span className="mono dim" style={{ fontSize: 12.5 }}>@{profile.pseudo}</span>
+                <span className={`role-pill ${profile.role === 'dev' ? 'is-dev' : profile.role === 'admin' ? 'is-admin' : ''}`}>
+                  {profile.role}
+                </span>
+              </div>
+              <div className="status-txt is-brand" style={{ marginTop: 4 }}>
+                <i />{profile.tdGroup} vérifié via Boostcamp · {profile.email}
+              </div>
+            </div>
+
+            <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>{profile.bio}</p>
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {profile.promoBadges.map((b) => (
+                <span key={b} className="badge-chip active">{b}</span>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Customization Controls */}
+        <div className="col-stack" style={{ gap: 22 }}>
+          <div className="field">
+            <label>Bannière de profil</label>
+            <div className="swatch-row">
+              {BANNERS.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  title={b.label}
+                  className={`swatch ${profile.bannerId === b.id ? 'active' : ''}`}
+                  style={{ background: `linear-gradient(135deg, ${b.a}, ${b.b})` }}
+                  onClick={() => updateProfile({ bannerId: b.id })}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Anneau d’avatar</label>
+            <div className="swatch-row">
+              {RINGS.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  title={r.label}
+                  className={`swatch ${profile.ringId === r.id ? 'active' : ''}`}
+                  style={{ background: r.color }}
+                  onClick={() => updateProfile({ ringId: r.id })}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor="prof-pseudo">Pseudo affiché dans Projets (distinct du Canal TD)</label>
+            <input
+              id="prof-pseudo"
+              className="input mono"
+              value={profile.pseudo}
+              onChange={(e) => updateProfile({ pseudo: e.target.value.replace(/[^a-zA-Z0-9_-]/g, '') })}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="prof-bio">Bio courte</label>
+            <textarea
+              id="prof-bio"
+              className="textarea"
+              rows={2}
+              value={profile.bio}
+              onChange={(e) => updateProfile({ bio: e.target.value })}
+            />
+          </div>
+
+          <div className="field">
+            <label>Badges promo & parcours</label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {PROMO_BADGES.map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  className={`badge-chip ${profile.promoBadges.includes(b) ? 'active' : ''}`}
+                  onClick={() => togglePromoBadge(b)}
+                >
+                  {b}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Locked Glyps Paid-Membership Association Badges */}
+          <div className="field">
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Lock className="ic-sm" /> Badges associations (cotisation vérifiée via Glyps)
+              </span>
+              <a
+                href="https://ece.glyps.fr/portal/home"
+                target="_blank"
+                rel="noreferrer"
+                className="sec-link"
+              >
+                ece.glyps.fr ↗
+              </a>
+            </label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {LOCKED_GLYPS_ASSOS.map((asso) => (
+                <button
+                  key={asso}
+                  type="button"
+                  className="badge-chip locked"
+                  onClick={() =>
+                    showToast('Badges assos indisponibles tant que Glyps (cotisations) n’est pas connecté')
+                  }
+                >
+                  <Lock size={11} /> {asso}
+                </button>
+              ))}
+            </div>
+            <span className="dim" style={{ fontSize: 12 }}>
+              Déblocage automatique réservé aux associations où ta cotisation est payée sur Glyps (bientôt disponible).
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SyncView() {
+  const syncing = useAppStore((s) => s.syncing);
+  const lastSyncLabel = useAppStore((s) => s.lastSyncLabel);
+  const triggerSync = useAppStore((s) => s.triggerSync);
+  const files = useAppStore((s) => s.files);
+  const simulatedOffline = useAppStore((s) => s.simulatedOffline);
+
+  const offlineCount = files.filter((f) => f.offline).length;
+
+  return (
+    <div className="page-wrap">
+      <header className="page-head">
+        <div className="page-head-left">
+          <h1 className="page-h1">Synchronisation</h1>
+          <span className={`status-txt ${simulatedOffline ? 'is-warn' : 'is-brand'}`}>
+            <i />
+            {simulatedOffline
+              ? 'Hors ligne — lecture depuis IndexedDB'
+              : `Dernière synchro : ${lastSyncLabel} · Silencieuse à l’ouverture`}
+          </span>
+        </div>
+        <button type="button" className="btn btn-brand" onClick={triggerSync} disabled={syncing}>
+          <RefreshCw className="ic-sm" /> {syncing ? 'Synchronisation…' : 'Actualiser maintenant'}
+        </button>
+      </header>
+
+      <div className="equal-col">
+        <div className="panel">
+          <div className="panel-head">
+            <span style={{ fontWeight: 600 }}>Sources connectées</span>
+          </div>
+          <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {[
+              { name: 'Boostcamp (cours, PDF & groupe TD)', meta: 'Extension Chrome MV3 (CORS)', status: 'Mode démo Web' },
+              { name: 'Pronote Campus (emploi du temps iCal)', meta: 'Flux .ics + diff mails', status: 'Actif' },
+              { name: 'Outlook / Microsoft Entra ID', meta: 'Microsoft Graph (en test DSI) ou Outlook Web', status: 'Prêt' },
+              { name: 'Glyps (associations & cotisations)', meta: 'https://ece.glyps.fr/portal/home', status: 'Bientôt' },
+            ].map((src) => (
+              <div key={src.name} className="row lined">
+                <div className="row-body">
+                  <div className="row-title">{src.name}</div>
+                  <div className="row-sub">{src.meta}</div>
+                </div>
+                <span className="status-txt is-brand"><i />{src.status}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="panel">
+          <div className="panel-head">
+            <span style={{ fontWeight: 600 }}>Cache hors ligne local (IndexedDB / Dexie)</span>
+          </div>
+          <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ShieldCheck className="ic" style={{ color: 'var(--brand)' }} />
+              <span><strong>{offlineCount} / {files.length}</strong> supports en cache local lecture instantanée.</span>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              Sur le site Web <span className="mono">github.io</span>, tes packs QCM, notes, devoirs et profil sont stockés
+              localement dans ton navigateur (Dexie). La synchronisation automatique des portails Omnes s’active dans l’extension Chrome.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
