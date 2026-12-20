@@ -19,7 +19,11 @@ import { buildStrict15Prompt, isEligibleForTdShare, parseBbqcmText } from '@/lib
 import { computeFsrsPlans } from '@/lib/fsrs';
 import type { QcmPack } from '@/lib/types';
 
-export function QcmView() {
+interface QcmViewProps {
+  isMobileMode?: boolean;
+}
+
+export function QcmView({ isMobileMode = false }: QcmViewProps) {
   const packs = useAppStore((s) => s.packs);
   const subjects = useAppStore((s) => s.subjects);
   const files = useAppStore((s) => s.files);
@@ -155,7 +159,7 @@ export function QcmView() {
     const activeMicro = activeQcm.activeMicroPrompt[activeQuestion.id] ?? null;
 
     return (
-      <div className={`canvas-session ${activeQcm.showPdf ? 'with-pdf' : ''}`}>
+      <div className={`canvas-session ${activeQcm.showPdf && !isMobileMode ? 'with-pdf' : ''}`}>
         <div className="canvas-left">
           <div className="canvas-bar">
             <div className="canvas-bar-left">
@@ -389,7 +393,7 @@ export function QcmView() {
           </div>
         </div>
 
-        {activeQcm.showPdf && pdfFile && (
+        {activeQcm.showPdf && pdfFile && !isMobileMode && (
           <aside className="canvas-pdf" aria-label="Cours PDF source">
             <div className="pdf-top-bar">
               <span style={{ fontSize: 13, fontWeight: 500, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -431,6 +435,46 @@ export function QcmView() {
               )}
             </div>
           </aside>
+        )}
+
+        {/* Mobile QCM PDF Bottom Sheet (ChatGPT / mobile-first) */}
+        {activeQcm.showPdf && pdfFile && isMobileMode && pdfPage && (
+          <div
+            className="mob-sheet-backdrop"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) toggleQcmPdf();
+            }}
+          >
+            <div className="mob-sheet">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--brand)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {pdfFile.title} · p. {pdfPage.page}
+                </span>
+                <button type="button" className="btn-circle sm" onClick={toggleQcmPdf} aria-label="Fermer le PDF">
+                  <X className="ic-sm" />
+                </button>
+              </div>
+              <div style={{ fontWeight: 600, fontSize: 14.5, marginBottom: 8 }}>{pdfPage.heading}</div>
+              <div style={{ fontSize: 13.5, lineHeight: 1.65, color: 'var(--text-2)' }}>
+                {pdfPage.paragraphs.map((para, idx) => {
+                  const isCite =
+                    activeQuestion.highlight &&
+                    (para.includes(activeQuestion.highlight) || activeQuestion.highlight.includes(para.slice(0, 35)));
+                  return (
+                    <p key={idx} style={{ margin: '0 0 10px' }}>
+                      {isCite ? (
+                        <mark key={activeQcm.pulseStamp} style={{ background: 'var(--brand-soft)', color: 'var(--text)', padding: '2px 5px', borderRadius: 5 }}>
+                          <MathText text={para} />
+                        </mark>
+                      ) : (
+                        <MathText text={para} />
+                      )}
+                    </p>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         )}
       </div>
     );

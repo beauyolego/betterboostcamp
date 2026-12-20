@@ -881,8 +881,121 @@ body.sb-collapsed .sb-user-meta { display: none; }
 
 
 /* ==========================================================================
-   Mobile Web Companion (ChatGPT Mobile Inspired + Dev PC 390px Interactive Frame)
+   Unified ChatGPT Mobile Mode (.app.is-mobile-mode + Dev PC 390px Frame)
+   Same full Sidebar in sliding drawer, same full PC views in 1-col layout,
+   and dedicated mobile Search (inline bar in drawer + full-screen overlay)
    ========================================================================== */
+.sb-mobile-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--overlay);
+  z-index: 25;
+}
+.sb-search-mobile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  margin-bottom: 12px;
+  border-radius: 9999px;
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-dim);
+  font-size: 13.5px;
+  text-align: left;
+  flex-shrink: 0;
+}
+.sb-search-mobile:hover { background: var(--surface-hi); color: var(--text-2); }
+
+.mob-search-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  z-index: 85;
+  display: flex;
+  flex-direction: column;
+}
+.mob-search-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+}
+
+/* Force identical mobile responsive layout inside .app.is-mobile-mode (including Dev 390px PC frame) */
+.app.is-mobile-mode {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100%;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+}
+.app.is-mobile-mode .main-col {
+  min-height: 100%;
+  height: 100%;
+  overflow-y: auto;
+}
+.app.is-mobile-mode .sidebar {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: min(296px, 84vw);
+  transform: translateX(-100%);
+  transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
+  box-shadow: var(--pop-shadow);
+  z-index: 35;
+}
+.app.is-mobile-mode .sidebar.open { transform: translateX(0); }
+.app.is-mobile-mode .mob-bar {
+  display: flex;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 54px;
+  padding: 0 14px;
+  background: var(--bg);
+}
+.app.is-mobile-mode .page-wrap,
+.app.is-mobile-mode .mail-top,
+.app.is-mobile-mode .mail-reader {
+  padding: 20px 16px 40px;
+}
+.app.is-mobile-mode .page-head { margin-bottom: 20px; gap: 12px; }
+.app.is-mobile-mode .page-h1 { font-size: 22px; }
+.app.is-mobile-mode .two-col,
+.app.is-mobile-mode .equal-col,
+.app.is-mobile-mode .grid-2,
+.app.is-mobile-mode .home-bento-2x2,
+.app.is-mobile-mode .home-resume-row,
+.app.is-mobile-mode .courses-flat,
+.app.is-mobile-mode .td-shell,
+.app.is-mobile-mode .mail-split,
+.app.is-mobile-mode .cal-shell.with-detail,
+.app.is-mobile-mode .api-card-grid,
+.app.is-mobile-mode .metrics-strip,
+.app.is-mobile-mode .qcm-pack-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.app.is-mobile-mode .flat-rail {
+  position: static;
+  flex-direction: row;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.app.is-mobile-mode .rail-btn { flex-shrink: 0; }
+.app.is-mobile-mode .file-row { grid-template-columns: 20px 38px minmax(0, 1fr) auto; gap: 10px; }
+.app.is-mobile-mode .file-row .status-txt { display: none; }
+.app.is-mobile-mode .canvas-center { padding: 12px 16px 36px; }
+.app.is-mobile-mode .q-prompt { font-size: 18px; margin-bottom: 18px; }
+.app.is-mobile-mode .choice-card { padding: 13px 14px; font-size: 13.5px; }
+.app.is-mobile-mode .tl-time { width: 74px; font-size: 11px; }
+
+/* Keep overlays neatly contained inside the 390px Dev PC Phone Frame */
 .dev-mobile-stage {
   min-height: 100vh;
   background: var(--sidebar);
@@ -913,6 +1026,14 @@ body.sb-collapsed .sb-user-meta { display: none; }
   display: flex;
   flex-direction: column;
 }
+.dev-phone-frame .app.is-mobile-mode .sidebar,
+.dev-phone-frame .sb-mobile-backdrop,
+.dev-phone-frame .mob-search-overlay,
+.dev-phone-frame .mob-sheet-backdrop,
+.dev-phone-frame .sb-local-popover {
+  position: absolute;
+}
+.dev-phone-frame .app.is-mobile-mode .sidebar { width: 292px; height: 100%; }
 
 .mob-prelogin {
   height: 100%;
@@ -925,78 +1046,8 @@ body.sb-collapsed .sb-user-meta { display: none; }
   overflow-y: auto;
 }
 
-.mob-app-shell {
-  height: 100%;
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  position: relative;
-}
-.dev-phone-frame .mob-app-shell { min-height: 100%; }
-
-.mob-chatgpt-bar {
-  height: 54px;
-  padding: 0 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--line-soft);
-  background: var(--bg);
-  flex-shrink: 0;
-}
-
-.mob-scroll-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px 16px 24px;
-}
-
-.mob-bottom-nav {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-top: 1px solid var(--line-soft);
-  background: var(--sidebar);
-  padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px));
-  flex-shrink: 0;
-}
-.mob-tab-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  padding: 6px 4px;
-  border-radius: 12px;
-  font-size: 11px;
-  color: var(--text-dim);
-  transition: color var(--t), background var(--t);
-}
-.mob-tab-btn.active {
-  color: var(--brand);
-  font-weight: 600;
-}
-
-.mob-drawer-backdrop {
-  position: absolute;
-  inset: 0;
-  background: var(--overlay);
-  z-index: 60;
-  display: flex;
-}
-.mob-drawer {
-  width: 274px;
-  max-width: 84%;
-  height: 100%;
-  background: var(--sidebar);
-  border-right: 1px solid var(--line);
-  padding: 16px 12px 18px;
-  display: flex;
-  flex-direction: column;
-}
-
 .mob-sheet-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
   background: var(--overlay);
   z-index: 65;

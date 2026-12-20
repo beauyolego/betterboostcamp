@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Command } from 'cmdk';
 import {
+  ArrowLeft,
   BookOpen,
   Calendar,
   CheckSquare,
@@ -12,11 +13,16 @@ import {
   Settings,
   Sparkles,
   User,
+  X,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { searchWorkspace } from '@/lib/search';
 
-export function CommandPalette() {
+interface CommandPaletteProps {
+  isMobileMode?: boolean;
+}
+
+export function CommandPalette({ isMobileMode = false }: CommandPaletteProps) {
   const open = useAppStore((s) => s.cmdOpen);
   const setOpen = useAppStore((s) => s.setCmdOpen);
   const files = useAppStore((s) => s.files);
@@ -60,29 +66,54 @@ export function CommandPalette() {
 
   return (
     <div
-      className="modal-backdrop"
+      className={isMobileMode ? 'mob-search-overlay' : 'modal-backdrop'}
       role="dialog"
       aria-modal="true"
-      aria-label="Palette de commandes et recherche PDF"
+      aria-label="Recherche dans vos cours, PDF, QCM et mails"
       onClick={(e) => {
-        if (e.target === e.currentTarget) setOpen(false);
+        if (!isMobileMode && e.target === e.currentTarget) setOpen(false);
       }}
     >
-      <Command className="cmd-box" shouldFilter={false}>
-        <div className="cmd-input-wrap">
-          <Search className="ic dim" />
+      <Command className={isMobileMode ? 'mob-search-shell' : 'cmd-box'} shouldFilter={false}>
+        <div className="cmd-input-wrap" style={isMobileMode ? { height: 56, padding: '0 12px' } : undefined}>
+          {isMobileMode ? (
+            <button
+              type="button"
+              className="btn-circle sm"
+              onClick={() => setOpen(false)}
+              aria-label="Fermer la recherche"
+            >
+              <ArrowLeft className="ic" />
+            </button>
+          ) : (
+            <Search className="ic dim" />
+          )}
+
           <Command.Input
             autoFocus
             value={query}
             onValueChange={setQuery}
-            placeholder="Rechercher dans tous les PDF hors ligne, QCM, mails, vues…"
+            placeholder={
+              isMobileMode
+                ? 'Rechercher dans tes cours, PDF, QCM…'
+                : 'Rechercher dans tous les PDF hors ligne, QCM, mails, vues…'
+            }
           />
-          <kbd>Échap</kbd>
+
+          {isMobileMode ? (
+            query ? (
+              <button type="button" className="btn-circle sm" onClick={() => setQuery('')} aria-label="Effacer">
+                <X className="ic-sm" />
+              </button>
+            ) : null
+          ) : (
+            <kbd>Échap</kbd>
+          )}
         </div>
 
-        <Command.List className="cmd-results">
+        <Command.List className="cmd-results" style={isMobileMode ? { maxHeight: 'none', flex: 1 } : undefined}>
           {results.pdfHits.length > 0 && (
-            <Command.Group heading="Recherche plein texte dans vos PDF (hors ligne)" className="cmd-group-wrap">
+            <Command.Group>
               <div className="cmd-group">Dans vos cours PDF (hors ligne)</div>
               {results.pdfHits.map((hit) => (
                 <Command.Item
@@ -117,7 +148,7 @@ export function CommandPalette() {
                   onSelect={() => runAndClose(() => startQcmSession(pack.id, 'train'))}
                 >
                   <Sparkles className="ic-sm" style={{ color: 'var(--brand)' }} />
-                  <span>{pack.title}</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pack.title}</span>
                   <span className="meta mono">{pack.questions.length} q.</span>
                 </Command.Item>
               ))}
@@ -160,7 +191,7 @@ export function CommandPalette() {
               <User className="ic-sm" /> Mon profil & badges <span className="meta">Profil</span>
             </Command.Item>
             <Command.Item className="cmd-item" onSelect={() => runAndClose(() => setView('settings'))}>
-              <Settings className="ic-sm" /> Paramètres & Guide clés API gratuites <span className="meta">API</span>
+              <Settings className="ic-sm" /> Paramètres, Stockage & API <span className="meta">Réglages</span>
             </Command.Item>
             <Command.Item className="cmd-item" onSelect={() => runAndClose(() => setSupportModalOpen(true))}>
               <HeartHandshake className="ic-sm" style={{ color: 'var(--err)' }} /> Signer la feuille de soutien étudiant <span className="meta">Pétition</span>

@@ -500,15 +500,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const pack = get().packs.find((p) => p.id === packId);
     if (!pack || pack.questions.length === 0) return;
     const firstQ = pack.questions[0];
+    const isMob =
+      get().devMobilePreview ||
+      (typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches);
     set({
       view: 'qcm',
-      sidebarCollapsed: true,
+      sidebarCollapsed: !isMob,
       activeQcm: {
         packId,
         mode,
         index: 0,
         answers: {},
-        showPdf: true,
+        showPdf: !isMob,
         activePdfFileId: firstQ.fileId ?? pack.fileId ?? 'f1',
         activePdfPage: firstQ.page,
         pulseStamp: 0,
