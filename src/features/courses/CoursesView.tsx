@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Check, ChevronRight, FolderPlus, Laptop, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Check, ChevronRight, Eye, EyeOff, FolderPlus, Laptop, Pin, Sparkles, Trash2, Upload } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 
 interface CoursesViewProps {
@@ -17,26 +17,42 @@ export function CoursesView({ isMobileMode = false }: CoursesViewProps) {
   const showToast = useAppStore((s) => s.showToast);
   const addSubject = useAppStore((s) => s.addSubject);
   const deleteSubject = useAppStore((s) => s.deleteSubject);
+  const toggleSubjectPinned = useAppStore((s) => s.toggleSubjectPinned);
+  const toggleSubjectHidden = useAppStore((s) => s.toggleSubjectHidden);
   const uploadCourseFiles = useAppStore((s) => s.uploadCourseFiles);
   const deleteCourseFile = useAppStore((s) => s.deleteCourseFile);
 
   const [mode, setMode] = useState<'flat' | 'tree'>('flat');
-  const [semesterFilter, setSemesterFilter] = useState<'all' | 'S1' | 'S2' | 'toolbox'>('all');
+  const [spaceFilter, setSpaceFilter] = useState<'all' | 'toolbox'>('all');
+  const [showHidden, setShowHidden] = useState(false);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [addingSubj, setAddingSubj] = useState(false);
   const [newSubjName, setNewSubjName] = useState('');
-  const [newSubjSem, setNewSubjSem] = useState<'S1' | 'S2' | 'toolbox'>('S1');
+  const [newSubjSpace, setNewSubjSpace] = useState<'courses' | 'toolbox'>('courses');
   const [uploading, setUploading] = useState(false);
   const uploadRef = useRef<HTMLInputElement>(null);
 
-  const visibleSubjects = useMemo(() => {
-    if (semesterFilter === 'all') return subjects;
-    return subjects.filter((s) => {
-      if (semesterFilter === 'toolbox') return s.space === 'toolbox' || s.semesterTag === 'toolbox';
-      const tag = s.semesterTag ?? (s.space === 'toolbox' ? 'toolbox' : 'S1');
-      return tag === semesterFilter;
+  const scopedSubjects = useMemo(() => {
+    const bySpace =
+      spaceFilter === 'toolbox'
+        ? subjects.filter((s) => s.space === 'toolbox' || s.semesterTag === 'toolbox')
+        : subjects.filter((s) => s.space !== 'toolbox' && s.semesterTag !== 'toolbox');
+
+    return [...bySpace].sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return a.name.localeCompare(b.name, 'fr');
     });
-  }, [subjects, semesterFilter]);
+  }, [subjects, spaceFilter]);
+
+  const hiddenCount = useMemo(() => scopedSubjects.filter((s) => s.hidden).length, [scopedSubjects]);
+
+  const visibleSubjects = useMemo(
+    () => (showHidden ? scopedSubjects : scopedSubjects.filter((s) => !s.hidden)),
+    [scopedSubjects, showHidden]
+  );
+
+  const pinnedSubjects = useMemo(() => visibleSubjects.filter((s) => s.pinned), [visibleSubjects]);
+  const otherSubjects = useMemo(() => visibleSubjects.filter((s) => !s.pinned), [visibleSubjects]);
 
   const visibleFiles = useMemo(() => {
     const subjIds = new Set(visibleSubjects.map((s) => s.id));
@@ -64,10 +80,76 @@ export function CoursesView({ isMobileMode = false }: CoursesViewProps) {
 
   const handleCreateSubject = () => {
     if (!newSubjName.trim()) return;
-    const id = addSubject(newSubjName, newSubjSem, 3);
+    const id = addSubject(newSubjName, newSubjSpace === 'toolbox' ? 'toolbox' : 'S1', 3);
     setNewSubjName('');
     setAddingSubj(false);
     jumpToCourseSubject(id);
+  };
+
+  const renderSubjectRow = (s: (typeof visibleSubjects)[number]) => {
+    const count = files.filter((f) => f.subjectId === s.id).length;
+    return (
+      <div
+        key={s.id}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 3,
+          minWidth: 0,
+          opacity: s.hidden ? 0.48 : 1,
+        }}
+      >
+        <button
+          type="button"
+          className="btn-circle sm"
+          onClick={() => toggleSubjectPinned(s.id)}
+          title={s.pinned ? `Désépingler ${s.name}` : `Épingler ${s.name} en matière principale`}
+          aria-label={s.pinned ? `Désépingler ${s.name}` : `Épingler ${s.name}`}
+          style={{
+            color: s.pinned ? 'var(--brand)' : 'var(--text-dim)',
+            opacity: s.pinned ? 1 : 0.45,
+            flexShrink: 0,
+          }}
+        >
+          <Pin size={12} />
+        </button>
+        <button
+          type="button"
+          className={`rail-btn ${selectedSubj === s.id ? 'active' : ''}`}
+          onClick={() => jumpToCourseSubject(s.id)}
+          style={{ flex: 1, minWidth: 0 }}
+          title={s.name}
+        >
+          <span className="sdot" style={{ ['--dot' as string]: s.dot }} />
+          <span className="name">{s.name}</span>
+          <span className="cnt">{count}</span>
+        </button>
+        {!isMobileMode && (
+          <>
+            <button
+              type="button"
+              className="btn-circle sm"
+              style={{ opacity: 0.48, flexShrink: 0 }}
+              onClick={() => toggleSubjectHidden(s.id)}
+              title={s.hidden ? `Réafficher ${s.name}` : `Masquer ${s.name}`}
+              aria-label={s.hidden ? `Réafficher ${s.name}` : `Masquer ${s.name}`}
+            >
+              {s.hidden ? <Eye size={12} /> : <EyeOff size={12} />}
+            </button>
+            <button
+              type="button"
+              className="btn-circle sm"
+              style={{ opacity: 0.42, flexShrink: 0 }}
+              onClick={() => deleteSubject(s.id)}
+              title={`Supprimer ${s.name}`}
+              aria-label={`Supprimer ${s.name}`}
+            >
+              <Trash2 size={12} />
+            </button>
+          </>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -79,29 +161,21 @@ export function CoursesView({ isMobileMode = false }: CoursesViewProps) {
             <div className="seg quiet">
               <button
                 type="button"
-                className={semesterFilter === 'all' ? 'active' : ''}
-                onClick={() => setSemesterFilter('all')}
+                className={spaceFilter === 'all' ? 'active' : ''}
+                onClick={() => {
+                  setSpaceFilter('all');
+                  jumpToCourseSubject('all');
+                }}
               >
-                Tous ({files.length})
+                Tout ({files.filter((f) => subjects.some((s) => s.id === f.subjectId && s.space !== 'toolbox' && s.semesterTag !== 'toolbox')).length})
               </button>
               <button
                 type="button"
-                className={semesterFilter === 'S1' ? 'active' : ''}
-                onClick={() => setSemesterFilter('S1')}
-              >
-                Semestre 1
-              </button>
-              <button
-                type="button"
-                className={semesterFilter === 'S2' ? 'active' : ''}
-                onClick={() => setSemesterFilter('S2')}
-              >
-                Semestre 2
-              </button>
-              <button
-                type="button"
-                className={semesterFilter === 'toolbox' ? 'active' : ''}
-                onClick={() => setSemesterFilter('toolbox')}
+                className={spaceFilter === 'toolbox' ? 'active' : ''}
+                onClick={() => {
+                  setSpaceFilter('toolbox');
+                  jumpToCourseSubject('all');
+                }}
               >
                 Toolbox
               </button>
@@ -175,15 +249,14 @@ export function CoursesView({ isMobileMode = false }: CoursesViewProps) {
               />
             </div>
             <div className="field">
-              <label htmlFor="new-subj-sem">Dossier semestre</label>
+              <label htmlFor="new-subj-space">Catégorie</label>
               <select
-                id="new-subj-sem"
+                id="new-subj-space"
                 className="select"
-                value={newSubjSem}
-                onChange={(e) => setNewSubjSem(e.target.value as 'S1' | 'S2' | 'toolbox')}
+                value={newSubjSpace}
+                onChange={(e) => setNewSubjSpace(e.target.value as 'courses' | 'toolbox')}
               >
-                <option value="S1">Semestre 1</option>
-                <option value="S2">Semestre 2</option>
+                <option value="courses">Matières</option>
                 <option value="toolbox">Toolbox</option>
               </select>
             </div>
@@ -224,39 +297,37 @@ export function CoursesView({ isMobileMode = false }: CoursesViewProps) {
               className={`rail-btn ${selectedSubj === 'all' ? 'active' : ''}`}
               onClick={() => jumpToCourseSubject('all')}
             >
-              <span className="name">Toutes les matières</span>
+              <span className="name">{spaceFilter === 'toolbox' ? 'Toute la Toolbox' : 'Toutes les matières'}</span>
               <span className="cnt">{visibleFiles.length}</span>
             </button>
-            {visibleSubjects.map((s) => {
-              const count = files.filter((f) => f.subjectId === s.id).length;
-              return (
-                <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-                  <button
-                    type="button"
-                    className={`rail-btn ${selectedSubj === s.id ? 'active' : ''}`}
-                    onClick={() => jumpToCourseSubject(s.id)}
-                    style={{ flex: 1, minWidth: 0 }}
-                    title={s.name}
-                  >
-                    <span className="sdot" style={{ ['--dot' as string]: s.dot }} />
-                    <span className="name">{s.name}</span>
-                    <span className="cnt">{count}</span>
-                  </button>
-                  {!isMobileMode && (
-                    <button
-                      type="button"
-                      className="btn-circle sm"
-                      style={{ opacity: 0.55 }}
-                      onClick={() => deleteSubject(s.id)}
-                      title={`Supprimer ${s.name}`}
-                      aria-label={`Supprimer ${s.name}`}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  )}
+
+            {pinnedSubjects.length > 0 && (
+              <>
+                <div className="dim" style={{ fontSize: 11, fontWeight: 600, padding: '8px 8px 2px', letterSpacing: '0.02em' }}>
+                  Épinglées ({pinnedSubjects.length})
                 </div>
-              );
-            })}
+                {pinnedSubjects.map(renderSubjectRow)}
+                {otherSubjects.length > 0 && (
+                  <div className="dim" style={{ fontSize: 11, fontWeight: 600, padding: '10px 8px 2px', letterSpacing: '0.02em' }}>
+                    Autres matières
+                  </div>
+                )}
+              </>
+            )}
+
+            {otherSubjects.map(renderSubjectRow)}
+
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ justifyContent: 'flex-start', marginTop: 6, fontSize: 11.5 }}
+                onClick={() => setShowHidden((v) => !v)}
+              >
+                {showHidden ? <EyeOff size={12} /> : <Eye size={12} />}
+                {showHidden ? 'Masquer les matières retirées' : `Afficher ${hiddenCount} matière(s) masquée(s)`}
+              </button>
+            )}
           </nav>
 
           <div>

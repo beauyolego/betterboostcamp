@@ -32,6 +32,8 @@ async function injectIntoAlreadyOpenTabs() {
     if (tab.id === undefined || !tab.url) continue;
     if (tab.url.startsWith(`${BOOSTCAMP_ORIGIN}/`)) {
       void injectScriptIntoTab(tab.id, 'content-boostcamp.js');
+    } else if (tab.url.startsWith('https://campusonline.inseec.net/note/')) {
+      void injectScriptIntoTab(tab.id, 'content-grades.js');
     } else if (
       tab.url.startsWith('https://outlook.office.com/') ||
       tab.url.startsWith('https://outlook.office365.com/') ||
@@ -221,14 +223,42 @@ async function fetchBoostcampBinary(startUrl) {
   throw new Error('Impossible de résoudre ce lien Boostcamp.');
 }
 
-async function buildCombinedSnapshot() {
+async function fetchCampusOnlineGradesHtml(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const u = new URL(rawUrl);
+    if (u.origin !== 'https://campusonline.inseec.net' || !u.pathname.startsWith('/note/')) return null;
+    const res = await fetch(u.href, { credentials: 'include', signal: AbortSignal.timeout(18000) });
+    if (!res.ok) return null;
+    const html = await res.text();
+    if (!html || !/<table\b/i.test(html)) return null;
+    await chrome.storage.local.set({
+      bbV6CampusOnlineGradesHtml: html,
+      bbV6CampusOnlineGradesAt: new Date().toISOString(),
+    });
+    return html;
+  } catch {
+    return null;
+  }
+}
+
+async function buildCombinedSnapshot(refreshCampusGrades = false) {
   const all = await chrome.storage.local.get(null);
   const v6 = all.bbV6SyncData || {
     syncedAt: new Date().toISOString(),
     courses: [],
     announcements: [],
+    homeworks: [],
+    campusOnlineGradesUrl: null,
+    boostcampOverviewGrades: [],
     detectedTdGroup: null,
   };
+
+  let campusOnlineGradesHtml = typeof all.bbV6CampusOnlineGradesHtml === 'string' ? all.bbV6CampusOnlineGradesHtml : null;
+  if (v6.campusOnlineGradesUrl && (refreshCampusGrades || !campusOnlineGradesHtml)) {
+    const freshHtml = await fetchCampusOnlineGradesHtml(v6.campusOnlineGradesUrl);
+    if (freshHtml) campusOnlineGradesHtml = freshHtml;
+  }
 
   const courseMap = new Map((v6.courses || []).map((c) => [c.id, c]));
   let legacyV5Count = 0;
@@ -261,6 +291,10 @@ async function buildCombinedSnapshot() {
       courses,
       announcements: Array.isArray(v6.announcements) ? v6.announcements : [],
       outlookMails,
+      homeworks: Array.isArray(v6.homeworks) ? v6.homeworks : [],
+      campusOnlineGradesUrl: v6.campusOnlineGradesUrl || null,
+      campusOnlineGradesHtml,
+      boostcampOverviewGrades: Array.isArray(v6.boostcampOverviewGrades) ? v6.boostcampOverviewGrades : [],
       detectedTdGroup: v6.detectedTdGroup || null,
       migratedFromV5: legacyV5Count > 0 && (v6.courses || []).length === 0,
     },
@@ -327,7 +361,7 @@ async function runSyncOnBoostcampTab(openTabIfMissing = true) {
   try {
     const res = await sendBoostcampSyncMessage(targetTab.id);
     if (res?.ok) {
-      const { payload } = await buildCombinedSnapshot();
+      const { payload } = await buildCombinedSnapshot(true);
       void broadcastToWebApps('BB_BRIDGE_PUSH_SNAPSHOT', payload);
       return { ok: true, payload, openedTab };
     }

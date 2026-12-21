@@ -1,13 +1,16 @@
 import { useMemo, useState } from 'react';
-import { Check, Plus, Trash2 } from 'lucide-react';
+import { Check, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 
 export function HomeworkView() {
   const homeworks = useAppStore((s) => s.homeworks);
   const subjects = useAppStore((s) => s.subjects);
+  const syncing = useAppStore((s) => s.syncing);
   const toggleHomework = useAppStore((s) => s.toggleHomework);
   const addHomework = useAppStore((s) => s.addHomework);
   const deleteHomework = useAppStore((s) => s.deleteHomework);
+  const triggerSync = useAppStore((s) => s.triggerSync);
+  const syncMailsFromSources = useAppStore((s) => s.syncMailsFromSources);
 
   const [filterSubj, setFilterSubj] = useState<string>('all');
   const [adding, setAdding] = useState(false);
@@ -41,6 +44,17 @@ export function HomeworkView() {
           <h1 className="page-h1">Devoirs</h1>
         </div>
         <div className="page-head-right">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={syncing}
+            onClick={() => {
+              triggerSync();
+              void syncMailsFromSources();
+            }}
+          >
+            <RefreshCw className="ic-sm" /> {syncing ? 'Synchro…' : 'Synchroniser (Boostcamp + Mails)'}
+          </button>
           <button type="button" className="btn btn-brand" onClick={() => setAdding((v) => !v)}>
             <Plus className="ic-sm" /> Nouveau devoir
           </button>

@@ -1,14 +1,14 @@
 import { useMemo, useRef, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight, Download, Mail, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
-import { addDays, buildCorrectedIcs, getWeekStart, toIsoDate } from '@/lib/ics';
+import { addDays, buildCorrectedIcs, getWeekStart, resolveEventDotColor, resolveSubjectForEvent, toIsoDate } from '@/lib/ics';
 import { PLANNING_OMNES_BASE_URL } from '@/lib/boostcampParser';
 
 interface CalendarViewProps {
   isMobileMode?: boolean;
 }
 
-const DOW_LABELS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven'] as const;
+const DOW_LABELS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'] as const;
 
 function fmtH(v: number): string {
   const h = Math.floor(v);
@@ -39,7 +39,7 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
   const [weekOffset, setWeekOffset] = useState(0);
   const [mobileDayIdx, setMobileDayIdx] = useState<number>(() => {
     const d = new Date().getDay();
-    return d >= 1 && d <= 5 ? d - 1 : 0;
+    return d >= 1 && d <= 6 ? d - 1 : 0;
   });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [addingExam, setAddingExam] = useState(false);
@@ -71,7 +71,7 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
 
   const weekLabel = useMemo(() => {
     const start = weekMonday;
-    const end = addDays(weekMonday, 4);
+    const end = addDays(weekMonday, 5);
     const fmt = (d: Date) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
     return `Semaine du ${fmt(start)} au ${fmt(end)}`;
   }, [weekMonday]);
@@ -185,7 +185,8 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
             </div>
           ) : (
             dayEvents.map((ev) => {
-              const subj = subjects.find((s) => s.id === ev.subjectId);
+              const subj = resolveSubjectForEvent(ev, subjects);
+              const dotColor = resolveEventDotColor(ev, subjects);
               return (
                 <button
                   key={ev.id}
@@ -199,7 +200,7 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
                   </div>
                   <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                      <span className="sdot" style={{ ['--dot' as string]: subj?.dot ?? 'var(--brand)' }} />
+                      <span className="sdot" style={{ ['--dot' as string]: dotColor }} />
                       <span style={{ fontWeight: 600, fontSize: 14 }}>{ev.title}</span>
                     </div>
                     <div className="dim" style={{ fontSize: 12, marginTop: 4 }}>
@@ -443,7 +444,7 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
                   <div key={d.iso} className="cal-col">
                     {d.today && <div className="cal-now" style={{ top: (14.25 - 8) * 60 }} />}
                     {dayEvents.map((ev) => {
-                      const subj = subjects.find((s) => s.id === ev.subjectId);
+                      const dotColor = resolveEventDotColor(ev, subjects);
                       const top = Math.max(0, (ev.start - 8) * 60);
                       const height = Math.max(46, (ev.end - ev.start) * 60 - 4);
                       return (
@@ -455,7 +456,7 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
                           onClick={() => setSelectedId(ev.id)}
                         >
                           <div className="cal-ev-head">
-                            <span className="sdot" style={{ ['--dot' as string]: subj?.dot ?? 'var(--brand)' }} />
+                            <span className="sdot" style={{ ['--dot' as string]: dotColor }} />
                             <span className="cal-ev-title">{ev.title}</span>
                           </div>
                           <div className="cal-ev-meta">
@@ -499,9 +500,12 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
               </div>
               <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div>
-                  <div style={{ fontSize: 16, fontWeight: 600 }}>{selected.title}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="sdot" style={{ ['--dot' as string]: resolveEventDotColor(selected, subjects) }} />
+                    <div style={{ fontSize: 16, fontWeight: 600 }}>{selected.title}</div>
+                  </div>
                   <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>
-                    {subjects.find((s) => s.id === selected.subjectId)?.name ?? 'Cours'} · {selected.teacher}
+                    {resolveSubjectForEvent(selected, subjects)?.name ?? 'Cours'} · {selected.teacher}
                   </div>
                 </div>
                 <div className="mono" style={{ fontSize: 13 }}>
@@ -529,15 +533,18 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
                       <Mail className="ic-sm" /> Voir le mail d’alerte
                     </button>
                   )}
-                  {subjects.some((s) => s.id === selected.subjectId) && (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => jumpToCourseSubject(selected.subjectId)}
-                    >
-                      Ouvrir les supports du cours
-                    </button>
-                  )}
+                  {(() => {
+                    const matchedSubj = resolveSubjectForEvent(selected, subjects);
+                    return matchedSubj ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => jumpToCourseSubject(matchedSubj.id)}
+                      >
+                        Ouvrir les supports du cours
+                      </button>
+                    ) : null;
+                  })()}
                 </div>
               </div>
             </div>

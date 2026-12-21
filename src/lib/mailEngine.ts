@@ -4,8 +4,9 @@
  * - Automatic schedule change detection (Déplacé / Annulé / Remplacé + room/time)
  * - Optional Microsoft Graph Mail.Read client (when Entra ID session has Mail.Read)
  */
-import type { MailItem, RawExternalMessage, ScheduleEvent, Subject } from './types';
+import type { BoostcampHomeworkRaw, HomeworkItem, MailItem, RawExternalMessage, ScheduleEvent, Subject } from './types';
 import { normalizeBoostcampText } from './boostcampParser';
+import { matchSubjectForText } from './ics';
 
 const P1_REGEX =
   /\b(?:urgent|annul[ée]e?s?|annulation|d[ée]plac[ée]e?s?|report[ée]e?s?|remplac[ée]e?s?|changement de salle|nouvelle salle|partiel|examen|ds\b|contr[ôo]le|soutenance|absence|rattrapage|fermeture)\b/i;
@@ -309,4 +310,137 @@ export async function fetchOutlookGraphMails(
   } catch (err) {
     return { ok: false, messages: [], reason: String(err) };
   }
+}
+
+// ============================================================================
+// DETERMINISTIC ZERO-AI HOMEWORK EXTRACTION (Mails + Boostcamp Upcoming)
+// ============================================================================
+
+const HOMEWORK_SIGNAL_RE =
+  /\b(?:[àa]\s+rendre|rendu|devoir|d[ée]p[ôo]t|d[ée]poser|soumettre|deadline|compte[- ]rendu|rapport|dm\b|tp\s*\d+|notebook|livrable|exercices?\s+\d|doit\s+[êe]tre\s+rendu|ferme\s+(?:le|demain)|pour\s+le\s+\d|avant\s+le\s+\d)\b/i;
+
+const NON_HOMEWORK_NOISE_RE =
+  /\b(?:newsletter|soir[ée]e|gala|inscription sportive|vie associative|annulation du cm|cours annul[ée]|changement de salle)\b/i;
+
+function extractDueLabelFromText(text: string): { dueLabel: string; urgency: HomeworkItem['urgency'] } {
+  const lower = normalizeBoostcampText(text);
+  if (/\b(?:aujourd hui|ce soir|avant minuit)\b/.test(lower)) {
+    return { dueLabel: 'Aujourd’hui · 23h59', urgency: 'soon' };
+  }
+  if (/\bdemain\b/.test(lower)) {
+    return { dueLabel: 'Demain · 23h59', urgency: 'soon' };
+  }
+
+  // Match French dates like "dimanche 10 janvier 2027, 23:55" or "vendredi 22 déc." or "avant le 15/01"
+  const frDate = text.match(
+    /\b((?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)?\s*\d{1,2}\s+(?:janv(?:ier|\.)?|f[ée]vr(?:ier|\.)?|mars|avr(?:il|\.)?|mai|juin|juil(?:let|\.)?|ao[ûu]t|sept(?:embre|\.)?|oct(?:obre|\.)?|nov(?:embre|\.)?|d[ée]c(?:embre|\.)?)(?:\s+20\d{2})?(?:,?\s*(?:[àa]\s*)?\d{1,2}[h:]\d{2})?)\b/i
+  );
+  if (frDate?.[1]) {
+    return { dueLabel: frDate[1].replace(/\s+/g, ' ').trim(), urgency: 'upcoming' };
+  }
+
+  const slashDate = text.match(/\b(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/);
+  if (slashDate?.[1]) {
+    return { dueLabel: `Pour le ${slashDate[1]}`, urgency: 'upcoming' };
+  }
+
+  return { dueLabel: 'À vérifier (voir mail)', urgency: 'upcoming' };
+}
+
+function cleanHomeworkTitle(raw: string): string {
+  return String(raw || '')
+    .replace(/\s+(?:doit\s+[êe]tre\s+rendu|se\s+termine|s['’]ouvre)\s*$/i, '')
+    .replace(/^\[(?:urgent|rappel|info|ece|boostcamp)\]\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 110);
+}
+
+/**
+ * Extracts assignments deterministically (ZERO AI!) from Outlook & Boostcamp emails/announcements.
+ */
+export function extractHomeworksFromMessages(
+  mails: MailItem[],
+  existingHomeworks: HomeworkItem[],
+  subjects: Subject[]
+): { homeworks: HomeworkItem[]; added: number } {
+  const list = [...existingHomeworks];
+  const seenKeys = new Set(list.map((h) => normalizeBoostcampText(h.title)));
+  let added = 0;
+
+  for (const m of mails) {
+    const combined = `${m.subject} ${m.body}`;
+    if (!HOMEWORK_SIGNAL_RE.test(combined)) continue;
+    if (NON_HOMEWORK_NOISE_RE.test(m.subject) && !/\b(?:rendu|rendre|devoir|d[ée]p[ôo]t)\b/i.test(m.subject)) {
+      continue;
+    }
+
+    const title = cleanHomeworkTitle(m.subject);
+    const normTitle = normalizeBoostcampText(title);
+    if (normTitle.length < 4 || seenKeys.has(normTitle)) continue;
+
+    const matchedSubj =
+      (m.subjectId ? subjects.find((s) => s.id === m.subjectId) : null) ??
+      matchSubjectForText(`${m.sender} ${m.subject} ${m.body}`, subjects);
+    const { dueLabel, urgency } = extractDueLabelFromText(combined);
+
+    seenKeys.add(normTitle);
+    list.unshift({
+      id: `hw-mail-${m.id}`,
+      subjectId: matchedSubj?.id ?? 'general',
+      title,
+      dueLabel,
+      urgency,
+      done: false,
+    });
+    added += 1;
+  }
+
+  return { homeworks: list, added };
+}
+
+/**
+ * Merges real upcoming Boostcamp assignments (`/calendar/view.php?view=upcoming`) into `HomeworkItem[]`.
+ */
+export function mergeBoostcampHomeworks(
+  rawHomeworks: BoostcampHomeworkRaw[],
+  existingHomeworks: HomeworkItem[],
+  subjects: Subject[]
+): { homeworks: HomeworkItem[]; added: number } {
+  const list = [...existingHomeworks];
+  const seenKeys = new Set(list.map((h) => normalizeBoostcampText(h.title)));
+  let added = 0;
+
+  for (let i = 0; i < (rawHomeworks || []).length; i += 1) {
+    const raw = rawHomeworks[i];
+    const title = cleanHomeworkTitle(raw.title);
+    const normTitle = normalizeBoostcampText(title);
+    if (normTitle.length < 3 || seenKeys.has(normTitle)) continue;
+
+    const matchedSubj =
+      (raw.courseId ? subjects.find((s) => s.boostcampCourseId === raw.courseId) : null) ??
+      matchSubjectForText(`${raw.courseName || ''} ${title}`, subjects);
+
+    const parsedDue = raw.dueLabel ? { dueLabel: raw.dueLabel.trim(), urgency: 'upcoming' as HomeworkItem['urgency'] } : extractDueLabelFromText(title);
+    if (raw.dueIso) {
+      const diffMs = new Date(raw.dueIso).getTime() - Date.now();
+      if (Number.isFinite(diffMs)) {
+        if (diffMs < 0) parsedDue.urgency = 'late';
+        else if (diffMs <= 48 * 3_600_000) parsedDue.urgency = 'soon';
+      }
+    }
+
+    seenKeys.add(normTitle);
+    list.unshift({
+      id: raw.id || `hw-bc-${i}-${normTitle.slice(0, 14).replace(/\s+/g, '-')}`,
+      subjectId: matchedSubj?.id ?? 'general',
+      title,
+      dueLabel: parsedDue.dueLabel || 'À venir',
+      urgency: parsedDue.urgency,
+      done: false,
+    });
+    added += 1;
+  }
+
+  return { homeworks: list, added };
 }

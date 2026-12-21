@@ -26,6 +26,7 @@ const extFiles = [
   'background.js',
   'content-bridge.js',
   'content-boostcamp.js',
+  'content-grades.js',
   'content-outlook.js',
 ];
 for (const f of extFiles) {

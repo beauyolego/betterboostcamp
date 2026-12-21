@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeRequiredGradeForTarget, computeSemesterAverage, computeSubjectAverage, formatFrenchGrade } from './grades';
-import { buildCorrectedIcs, convertIcsToScheduleEvents, getCurrentAcademicYear, parseIcsText } from './ics';
+import { buildCorrectedIcs, convertIcsToScheduleEvents, getCurrentAcademicYear, parseIcsText, resolveEventDotColor } from './ics';
 import { parseBulletinText } from './bulletin';
 import { AiRearrangePlanSchema, cleanSubjectNameDeterministically, verifyHighlightInFile } from './aiClient';
 import { isSupabaseConfigured, isValidEceEmail } from './supabaseClient';
@@ -13,7 +13,8 @@ import {
   isValidBoostcampFileUrl,
   reconcileBoostcampCourses,
 } from './boostcampParser';
-import { classifyMailPriority, ingestMessagesAndApplyScheduleDiffs } from './mailEngine';
+import { classifyMailPriority, extractHomeworksFromMessages, ingestMessagesAndApplyScheduleDiffs, mergeBoostcampHomeworks } from './mailEngine';
+import { parseCampusOnlineGradesHtml } from './campusGrades';
 import { buildStrict15Prompt, isEligibleForTdShare, parseBbqcmText } from './schemas';
 import { createChainedSignature, deriveNameFromEmail, GENESIS_HASH, verifyLedgerIntegrity } from './petition';
 import { searchWorkspace } from './search';
@@ -419,5 +420,93 @@ describe('Lot 3 Boostcamp bridge, TD detector, v5 migration, Planning Omnes & Ma
     expect(cleanSubjectNameDeterministically('Développement JavaScript et PostgreSQL')).toBe(
       'Développement JavaScript et PostgreSQL'
     );
+  });
+
+  it('keeps Saturday events in ICS and aligns event dot colors with matching Cours subjects', () => {
+    const satIcs = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:sat-1@omnes',
+      'DTSTART:20261219T090000',
+      'DTEND:20261219T120000',
+      'SUMMARY:DS Analyse et Algebre',
+      'LOCATION:Amphi A',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    const subjects = [
+      { id: 'bc-1', name: 'Mécanique', shortName: 'Mécanique', dot: '#10B981', space: 'courses' as const, coef: 3 },
+      { id: 'bc-2', name: 'Analyse et Algèbre', shortName: 'Analyse', dot: '#8B5CF6', space: 'courses' as const, coef: 6 },
+    ];
+    const parsed = parseIcsText(satIcs);
+    const events = convertIcsToScheduleEvents(parsed.events, subjects);
+    expect(events.length).toBe(1);
+    expect(events[0].day).toBe(5); // Saturday!
+    expect(events[0].subjectId).toBe('bc-2');
+    expect(resolveEventDotColor(events[0], subjects)).toBe('#8B5CF6');
+  });
+
+  it('extracts homeworks deterministically without AI from Boostcamp upcoming and emails', () => {
+    const subjects = [
+      { id: 'bc-en', name: 'Electronique numérique', shortName: 'Elec', dot: '#3B82F6', space: 'courses' as const, coef: 4, boostcampCourseId: '473546' },
+    ];
+    const bcRes = mergeBoostcampHomeworks(
+      [
+        {
+          id: 'hw-1',
+          title: 'Compte-rendu TP 9 : GPIO et timers doit être rendu',
+          dueLabel: 'dimanche 10 janvier 2027, 23:55',
+          courseId: '473546',
+          courseName: 'Electronique numérique',
+        },
+      ],
+      [],
+      subjects
+    );
+    expect(bcRes.added).toBe(1);
+    expect(bcRes.homeworks[0].title).toBe('Compte-rendu TP 9 : GPIO et timers');
+    expect(bcRes.homeworks[0].subjectId).toBe('bc-en');
+
+    const mailRes = extractHomeworksFromMessages(
+      [
+        {
+          id: 'm-hw',
+          sender: 'M. Prof',
+          subject: 'Rappel rendu rapport TP Electronique avant demain',
+          snippet: 'Merci de déposer votre rapport avant demain 23h59.',
+          body: 'Merci de déposer votre rapport d Electronique numérique avant demain 23h59.',
+          source: 'Outlook',
+          priority: 'P2',
+          at: '10:00',
+          read: false,
+        },
+      ],
+      bcRes.homeworks,
+      subjects
+    );
+    expect(mailRes.added).toBe(1);
+    expect(mailRes.homeworks[0].urgency).toBe('soon');
+    expect(mailRes.homeworks[0].subjectId).toBe('bc-en');
+  });
+
+  it('parses real CampusOnline releve_note HTML table into Mode B subjects, coefs and weighted grades', () => {
+    const html = `
+      <table class="releve_note">
+        <tr><th>Cours et évaluations</th><th>Coef.</th><th>Pondération</th><th>Notes</th><th>Rattrapage</th></tr>
+        <tr class="master"><td>ING1 2026/2027</td><td></td><td></td><td></td><td></td></tr>
+        <tr class="slave master-1"><td>Analyse et Algèbre / Analysis et Algebra</td><td>6</td><td></td><td></td><td></td></tr>
+        <tr class="slave master-1"><td>Contrôle continu</td><td></td><td>25%</td><td>13,00 (25%) - (25%) - (25%) - (25%)</td><td></td></tr>
+        <tr class="slave master-1"><td>Examen</td><td></td><td>75%</td><td>15,00 (14.29%) - (42.86%) - (42.86%)</td><td></td></tr>
+      </table>
+    `;
+    const parsed = parseCampusOnlineGradesHtml(html);
+    expect(parsed.length).toBe(1);
+    expect(parsed[0].subjectName).toBe('Analyse et Algèbre');
+    expect(parsed[0].coef).toBe(6);
+    expect(parsed[0].items.length).toBe(2);
+    expect(parsed[0].items[0].value).toBe(13);
+    expect(parsed[0].items[1].value).toBe(15);
   });
 });

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { BookOpen, Calendar, Check, Laptop, Plus, RefreshCw, Sparkles, Upload } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { computeSemesterAverage, computeSubjectAverage, formatFrenchGrade } from '@/lib/grades';
-import { formatFrenchToday } from '@/lib/ics';
+import { formatFrenchToday, resolveEventDotColor, resolveSubjectForEvent } from '@/lib/ics';
 
 interface HomeViewProps {
   isMobileMode?: boolean;
@@ -330,7 +330,8 @@ export function HomeView({ isMobileMode = false }: HomeViewProps) {
             </div>
           ) : (
             todayEv.map((ev, idx) => {
-              const s = subjById(ev.subjectId);
+              const s = resolveSubjectForEvent(ev, subjects);
+              const dotColor = resolveEventDotColor(ev, subjects);
               const isNow = demoMode && idx === 0;
               const linkedMail = ev.mailId ? mails.find((m) => m.id === ev.mailId) : undefined;
               return (
@@ -338,7 +339,7 @@ export function HomeView({ isMobileMode = false }: HomeViewProps) {
                   <span className={`tl-time ${isNow ? 'now' : ''}`}>
                     {fmtH(ev.start)}–{fmtH(ev.end)}
                   </span>
-                  <span className="sdot" style={{ ['--dot' as string]: s?.dot ?? 'var(--brand)' }} />
+                  <span className="sdot" style={{ ['--dot' as string]: dotColor }} />
                   <div className="row-body">
                     <div className="row-title">{ev.title}</div>
                     <div className="row-sub">

@@ -50,6 +50,8 @@ export interface Subject {
   pedagogicalProfile?: 'sciences' | 'code' | 'theory';
   boostcampCourseId?: string;
   boostcampUrl?: string;
+  pinned?: boolean;
+  hidden?: boolean;
   coef: number;
 }
 
@@ -120,7 +122,7 @@ export interface ScheduleEvent {
   id: string;
   subjectId: string;
   title: string;
-  day: 0 | 1 | 2 | 3 | 4; // 0=Lun ... 4=Ven
+  day: 0 | 1 | 2 | 3 | 4 | 5; // 0=Lun ... 5=Sam
   dateIso?: string; // YYYY-MM-DD for real multi-week iCal schedules
   start: number; // 9.5 = 09:30
   end: number;
@@ -347,11 +349,30 @@ export interface RawExternalMessage {
   courseTitle?: string;
 }
 
+export interface BoostcampHomeworkRaw {
+  id?: string;
+  title: string;
+  dueLabel: string;
+  dueIso?: string;
+  courseId?: string;
+  courseName?: string;
+  actionUrl?: string;
+}
+
+export interface BoostcampGradeOverviewRaw {
+  courseName: string;
+  gradeText: string;
+}
+
 export interface BoostcampSyncPayload {
   syncedAt: string;
   courses: BoostcampCourseRaw[];
   announcements?: RawExternalMessage[];
   outlookMails?: RawExternalMessage[];
+  homeworks?: BoostcampHomeworkRaw[];
+  campusOnlineGradesUrl?: string | null;
+  campusOnlineGradesHtml?: string | null;
+  boostcampOverviewGrades?: BoostcampGradeOverviewRaw[];
   detectedTdGroup?: string | null;
   migratedFromV5?: boolean;
 }

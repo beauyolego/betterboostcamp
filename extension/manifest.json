@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "BetterBoostcamp v6",
-  "version": "6.0.1",
-  "version_name": "6.0.1 — Lot 3 Synchro Boostcamp auto + Outlook Cloud",
-  "description": "Point d'entrée Boostcamp → BetterBoostcamp : synchronise cours, PDF hors ligne, groupe TD, Planning Omnes et Boîte mail. Extension étudiante indépendante.",
+  "version": "6.0.2",
+  "version_name": "6.0.2 — Lot 3 Cours, Devoirs Boostcamp, Notes CampusOnline & Outlook",
+  "description": "Point d'entrée Boostcamp → BetterBoostcamp : synchronise cours, PDF hors ligne, devoirs, notes CampusOnline, groupe TD, Planning Omnes et Boîte mail.",
   "permissions": [
     "storage",
     "alarms",
@@ -13,6 +13,7 @@
   ],
   "host_permissions": [
     "https://boostcamp.omneseducation.com/*",
+    "https://campusonline.inseec.net/*",
     "https://planning-paris.omneseducation.com/*",
     "https://outlook.office.com/*",
     "https://outlook.office365.com/*",
@@ -54,6 +55,15 @@
       ],
       "js": [
         "content-boostcamp.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://campusonline.inseec.net/note/*"
+      ],
+      "js": [
+        "content-grades.js"
       ],
       "run_at": "document_idle"
     },

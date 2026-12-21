@@ -69,9 +69,16 @@ import {
   reconcileBoostcampCourses,
 } from '@/lib/boostcampParser';
 import {
+  extractHomeworksFromMessages,
   fetchOutlookGraphMails,
   ingestMessagesAndApplyScheduleDiffs,
+  mergeBoostcampHomeworks,
 } from '@/lib/mailEngine';
+import {
+  parseBoostcampOverviewGrades,
+  parseCampusOnlineGradesHtml,
+} from '@/lib/campusGrades';
+import { matchSubjectForText } from '@/lib/ics';
 import {
   EMPTY_BRIDGE_STATUS,
   fetchBoostcampBinaryViaBridge,
@@ -257,6 +264,8 @@ interface AppStore extends PersistedData {
   addSubject: (name: string, semesterTag?: 'S1' | 'S2' | 'toolbox', coef?: number) => string;
   updateSubject: (id: string, patch: Partial<Subject>) => void;
   deleteSubject: (id: string) => void;
+  toggleSubjectPinned: (id: string) => void;
+  toggleSubjectHidden: (id: string) => void;
   uploadCourseFiles: (fileList: FileList | File[], subjectId?: string, folder?: string) => Promise<number>;
   deleteCourseFile: (fileId: string) => Promise<void>;
   updateFileLastPage: (fileId: string, page: number) => void;
@@ -628,10 +637,64 @@ export const useAppStore = create<AppStore>((set, get) => ({
     );
 
     const nowTime = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-    const nextGrades = [...state.grades];
-    for (const s of rec.subjects) {
+
+    // Merge Boostcamp upcoming assignments (/calendar/view.php?view=upcoming) + zero-AI mail homework detection
+    const bcHw = mergeBoostcampHomeworks(payload.homeworks || [], state.homeworks, rec.subjects);
+    const mailHw = extractHomeworksFromMessages(mailRes.mails, bcHw.homeworks, rec.subjects);
+    const totalAddedHomeworks = bcHw.added + mailHw.added;
+
+    // Merge CampusOnline Relevé de notes HTML + Boostcamp overview numeric grades
+    const parsedCampusGrades = payload.campusOnlineGradesHtml
+      ? parseCampusOnlineGradesHtml(payload.campusOnlineGradesHtml)
+      : [];
+    const parsedOverviewGrades =
+      parsedCampusGrades.length === 0 && payload.boostcampOverviewGrades?.length
+        ? parseBoostcampOverviewGrades(payload.boostcampOverviewGrades)
+        : [];
+    const incomingGrades = parsedCampusGrades.length > 0 ? parsedCampusGrades : parsedOverviewGrades;
+
+    const nextSubjects = [...rec.subjects];
+    const nextGrades: GradeSubject[] = [...state.grades];
+    for (const s of nextSubjects) {
       if (!nextGrades.some((g) => g.subjectId === s.id)) {
         nextGrades.push({ subjectId: s.id, coef: s.coef, items: [] });
+      }
+    }
+
+    let syncedGradeItemsCount = 0;
+    for (const gSubj of incomingGrades) {
+      const cleanName = cleanSubjectNameDeterministically(gSubj.subjectName);
+      let matched = matchSubjectForText(cleanName, nextSubjects);
+      if (!matched) {
+        const newId = `subj-co-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 20)}-${nextSubjects.length}`;
+        matched = {
+          id: newId,
+          name: cleanName,
+          shortName: cleanName.split(' ').slice(0, 2).join(' ').slice(0, 18),
+          dot: SUBJECT_PALETTE[nextSubjects.length % SUBJECT_PALETTE.length],
+          space: 'courses',
+          academicYear: state.academicYear,
+          coef: gSubj.coef,
+        };
+        nextSubjects.push(matched);
+      } else if (gSubj.coef > 0) {
+        matched.coef = gSubj.coef;
+      }
+
+      const existingIdx = nextGrades.findIndex((g) => g.subjectId === matched!.id);
+      if (existingIdx === -1) {
+        nextGrades.push({ subjectId: matched.id, coef: gSubj.coef, items: gSubj.items });
+        syncedGradeItemsCount += gSubj.items.length;
+      } else {
+        const prevItems = nextGrades[existingIdx].items;
+        // Keep manually added user items (non co-/bcg- prefix) and replace synced CampusOnline items cleanly
+        const manualItems = prevItems.filter((it) => !it.id.startsWith('co-') && !it.id.startsWith('bcg-'));
+        nextGrades[existingIdx] = {
+          ...nextGrades[existingIdx],
+          coef: gSubj.coef > 0 ? gSubj.coef : nextGrades[existingIdx].coef,
+          items: gSubj.items.length > 0 ? [...gSubj.items, ...manualItems] : prevItems,
+        };
+        syncedGradeItemsCount += gSubj.items.length;
       }
     }
 
@@ -649,15 +712,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
 
     set({
-      subjects: rec.subjects,
+      subjects: nextSubjects,
       files: rec.files,
       grades: nextGrades,
+      homeworks: mailHw.homeworks,
       mails: mailRes.mails,
       schedule: mailRes.schedule,
       profile: nextProfile,
-      boostcampSynced: rec.subjects.length > 0 || state.boostcampSynced,
+      boostcampSynced: nextSubjects.length > 0 || state.boostcampSynced,
       lastSyncLabel: `Aujourd’hui · ${nowTime}`,
-      syncStatusText: `${rec.subjects.length} matière(s) · ${rec.files.length} support(s) enregistrés dans le site`,
+      syncStatusText: `${nextSubjects.length} matière(s) · ${rec.files.length} support(s) · ${mailHw.homeworks.filter((h) => !h.done).length} devoir(s)`,
     });
     persist(get());
 
@@ -665,13 +729,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const parts: string[] = [];
       if (rec.addedSubjects > 0) parts.push(`+${rec.addedSubjects} matière(s)`);
       if (rec.addedFiles > 0) parts.push(`+${rec.addedFiles} fichier(s)`);
+      if (totalAddedHomeworks > 0) parts.push(`+${totalAddedHomeworks} devoir(s)`);
+      if (syncedGradeItemsCount > 0) parts.push(`${syncedGradeItemsCount} note(s)`);
       if (mailRes.addedMails > 0) parts.push(`+${mailRes.addedMails} mail(s)`);
       if (mailRes.updatedEvents > 0) parts.push(`${mailRes.updatedEvents} cours EDT mis à jour`);
       if (payload.migratedFromV5) parts.push('migration v5 → v6');
       get().showToast(
         parts.length > 0
           ? `Boostcamp synchronisé : ${parts.join(' · ')}`
-          : `Boostcamp à jour (${rec.subjects.length} matières, ${rec.files.length} supports)`
+          : `Boostcamp à jour (${nextSubjects.length} matières, ${rec.files.length} supports)`
       );
     }
 
@@ -828,10 +894,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
 
     const res = ingestMessagesAndApplyScheduleDiffs(incoming, get().mails, get().schedule, get().subjects);
-    set({ mails: res.mails, schedule: res.schedule });
+    const hwRes = extractHomeworksFromMessages(res.mails, get().homeworks, get().subjects);
+    set({ mails: res.mails, schedule: res.schedule, homeworks: hwRes.homeworks });
     persist(get());
     get().showToast(
       `Boîte mail synchronisée : ${res.addedMails} nouveau(x) message(s)` +
+        (hwRes.added > 0 ? ` · +${hwRes.added} devoir(s) détecté(s)` : '') +
         (res.updatedEvents > 0 ? ` · ${res.updatedEvents} cours EDT mis à jour` : '')
     );
     return res.addedMails;
@@ -1002,6 +1070,21 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }));
     persist(get());
     get().showToast('Matière supprimée');
+  },
+
+  toggleSubjectPinned: (id) => {
+    set((s) => ({
+      subjects: s.subjects.map((sub) => (sub.id === id ? { ...sub, pinned: !sub.pinned } : sub)),
+    }));
+    persist(get());
+  },
+
+  toggleSubjectHidden: (id) => {
+    set((s) => ({
+      subjects: s.subjects.map((sub) => (sub.id === id ? { ...sub, hidden: !sub.hidden } : sub)),
+      selectedCourseSubjectId: s.selectedCourseSubjectId === id ? 'all' : s.selectedCourseSubjectId,
+    }));
+    persist(get());
   },
 
   uploadCourseFiles: async (fileList, subjectId, folder = 'Cours / CM') => {

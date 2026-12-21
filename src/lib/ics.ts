@@ -172,17 +172,134 @@ function extractTeacherFromDesc(desc: string): string {
   return 'Enseignant ECE';
 }
 
-function matchSubjectId(summary: string, subjects: Subject[]): string {
-  const norm = summary.toLowerCase();
+const FALLBACK_EVENT_PALETTE = [
+  '#10B981',
+  '#3B82F6',
+  '#8B5CF6',
+  '#F59E0B',
+  '#EC4899',
+  '#06B6D4',
+  '#EF4444',
+  '#84CC16',
+];
+
+const STOPWORDS = new Set([
+  'cours',
+  'cm',
+  'td',
+  'tp',
+  'amphi',
+  'salle',
+  'groupe',
+  'semestre',
+  'ing1',
+  'ing2',
+  'ing3',
+  'ing4',
+  'ing5',
+  'paris',
+  'ece',
+  'projet',
+  'examen',
+  'partiel',
+  'controle',
+  'de',
+  'du',
+  'des',
+  'la',
+  'le',
+  'les',
+  'et',
+  'en',
+  'au',
+  'aux',
+  'pour',
+  'avec',
+]);
+
+function normalizeTokens(text: string): string[] {
+  return String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .split(' ')
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3 && !STOPWORDS.has(t));
+}
+
+export function matchSubjectForText(text: string, subjects: Subject[]): Subject | null {
+  if (!text || subjects.length === 0) return null;
+  const normText = String(text)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const textTokens = normalizeTokens(text);
+
+  let best: Subject | null = null;
+  let bestScore = 0;
+
   for (const s of subjects) {
-    if (
-      norm.includes(s.name.toLowerCase()) ||
-      (s.shortName.length >= 2 && norm.includes(s.shortName.toLowerCase()))
-    ) {
-      return s.id;
+    const normSubj = s.name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+    if (!normSubj) continue;
+
+    let score = 0;
+    if (normSubj.length >= 4 && normText.includes(normSubj)) {
+      score += 10;
+    }
+
+    const subjTokens = normalizeTokens(s.name);
+    for (const st of subjTokens) {
+      if (textTokens.some((tt) => tt === st)) {
+        score += 4;
+      } else if (st.length >= 5 && textTokens.some((tt) => tt.length >= 4 && (tt.startsWith(st.slice(0, 5)) || st.startsWith(tt.slice(0, 5))))) {
+        score += 2;
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = s;
     }
   }
-  return subjects[0]?.id ?? 'general';
+
+  return bestScore >= 2 ? best : null;
+}
+
+/**
+ * Resolves the matching Subject from `Cours` for any schedule event (even if the ICS was imported
+ * before Boostcamp courses were synced) so the calendar dot matches the exact course color.
+ */
+export function resolveSubjectForEvent(ev: Pick<ScheduleEvent, 'subjectId' | 'title'>, subjects: Subject[]): Subject | null {
+  const byTitle = matchSubjectForText(ev.title, subjects);
+  if (byTitle) return byTitle;
+  if (ev.subjectId && ev.subjectId !== 'general') {
+    const byId = subjects.find((s) => s.id === ev.subjectId);
+    if (byId) return byId;
+  }
+  return null;
+}
+
+export function resolveEventDotColor(ev: Pick<ScheduleEvent, 'subjectId' | 'title'>, subjects: Subject[]): string {
+  const matched = resolveSubjectForEvent(ev, subjects);
+  if (matched?.dot) return matched.dot;
+
+  // Deterministic stable color per unmatched course title instead of one uniform green dot
+  const key = normalizeTokens(ev.title).slice(0, 2).join(' ') || ev.title.toLowerCase();
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return FALLBACK_EVENT_PALETTE[(h >>> 0) % FALLBACK_EVENT_PALETTE.length];
+}
+
+function matchSubjectId(summary: string, subjects: Subject[]): string {
+  return matchSubjectForText(summary, subjects)?.id ?? 'general';
 }
 
 export function convertIcsToScheduleEvents(
@@ -192,8 +309,8 @@ export function convertIcsToScheduleEvents(
   const out: ScheduleEvent[] = [];
   for (const ev of parsed) {
     const jsDay = ev.start.getDay(); // 0=Sun, 1=Mon...5=Fri, 6=Sat
-    if (jsDay === 0 || jsDay === 6) continue;
-    const day = (jsDay - 1) as 0 | 1 | 2 | 3 | 4;
+    if (jsDay === 0) continue; // Keep Monday through Saturday (1..6)
+    const day = (jsDay - 1) as 0 | 1 | 2 | 3 | 4 | 5;
     const start = ev.start.getHours() + ev.start.getMinutes() / 60;
     const end = Math.max(start + 0.5, ev.end.getHours() + ev.end.getMinutes() / 60);
 

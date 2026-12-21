@@ -366,6 +366,70 @@
     return items.slice(0, 25);
   }
 
+  function extractCampusOnlineGradesUrl(doc = document) {
+    const link = doc.querySelector('a[href*="campusonline.inseec.net/note/"]');
+    if (!link) return null;
+    try {
+      const u = new URL(link.getAttribute('href'), location.href);
+      if (u.origin === 'https://campusonline.inseec.net' && u.pathname.startsWith('/note/')) {
+        return u.href;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function extractUpcomingHomeworks(doc) {
+    const out = [];
+    const seen = new Set();
+    for (const card of doc.querySelectorAll('[data-type="event"]')) {
+      const rawTitle = clean(card.querySelector('h3, .name, [data-event-title]')?.textContent || '');
+      if (!rawTitle) continue;
+      const title = rawTitle
+        .replace(/\s+(?:doit\s+[êe]tre\s+rendu|se\s+termine|s['’]ouvre)\s*$/i, '')
+        .trim();
+      const key = norm(title);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+
+      const dateText = clean(card.querySelector('a[href*="calendar/view.php?view=day"], .row .col-11')?.textContent || '');
+      const courseLink = card.querySelector('a[href*="/course/view.php"]');
+      const courseName = clean(courseLink?.textContent || '');
+      let courseId = '';
+      try {
+        if (courseLink) {
+          courseId = new URL(courseLink.getAttribute('href'), BASE).searchParams.get('id') || '';
+        }
+      } catch {
+        courseId = '';
+      }
+      const actionLink = card.querySelector('.card-footer a[href], a[href*="/mod/"]');
+      const actionUrl = actionLink ? actionLink.getAttribute('href') || '' : '';
+
+      out.push({
+        id: `hw-bc-${card.getAttribute('data-event-id') || out.length}`,
+        title,
+        dueLabel: dateText || 'À venir',
+        courseId: validId(courseId) ? courseId : undefined,
+        courseName: courseName || undefined,
+        actionUrl: actionUrl || undefined,
+      });
+    }
+    return out.slice(0, 40);
+  }
+
+  function extractOverviewGrades(doc) {
+    const out = [];
+    for (const tr of doc.querySelectorAll('table tr')) {
+      const cells = [...tr.querySelectorAll('td')].map((td) => clean(td.textContent));
+      if (cells.length >= 2 && cells[0] && cells[1] && cells[1] !== '-') {
+        out.push({ courseName: cells[0], gradeText: cells[1] });
+      }
+    }
+    return out.slice(0, 50);
+  }
+
   async function fetchSameOriginDoc(url, validators = {}) {
     const headers = {};
     if (validators.etag) headers['If-None-Match'] = validators.etag;
@@ -427,10 +491,21 @@
       annMap.set(norm(`${a.sender}|${a.subject}`), a);
     }
 
+    const hwMap = new Map((prev.homeworks || []).map((h) => [norm(h.title), h]));
+    for (const h of patch.homeworks || []) {
+      hwMap.set(norm(h.title), h);
+    }
+
     const next = {
       syncedAt: new Date().toISOString(),
       courses: [...courseMap.values()],
       announcements: [...annMap.values()].slice(0, 60),
+      homeworks: [...hwMap.values()].slice(0, 60),
+      campusOnlineGradesUrl: patch.campusOnlineGradesUrl || prev.campusOnlineGradesUrl || null,
+      boostcampOverviewGrades:
+        Array.isArray(patch.boostcampOverviewGrades) && patch.boostcampOverviewGrades.length > 0
+          ? patch.boostcampOverviewGrades
+          : prev.boostcampOverviewGrades || [],
       detectedTdGroup: patch.detectedTdGroup || prev.detectedTdGroup || null,
     };
 
@@ -445,6 +520,7 @@
       const cid = url.pathname === '/course/view.php' ? url.searchParams.get('id') : null;
       const courses = [];
       const detectedTdGroup = extractTdGroup(document.body?.innerText?.slice(0, 4000) || '');
+      const campusOnlineGradesUrl = extractCampusOnlineGradesUrl(document);
 
       if (validId(cid)) {
         const title = extractCourseTitle(document) || `Cours ${cid}`;
@@ -476,8 +552,13 @@
 
       const announcements = extractAnnouncements(document, validId(cid) ? extractCourseTitle(document) : '');
 
-      if (courses.length > 0 || announcements.length > 0 || detectedTdGroup) {
-        const merged = await mergeAndPersistSyncData({ courses, announcements, detectedTdGroup });
+      if (courses.length > 0 || announcements.length > 0 || detectedTdGroup || campusOnlineGradesUrl) {
+        const merged = await mergeAndPersistSyncData({
+          courses,
+          announcements,
+          detectedTdGroup,
+          campusOnlineGradesUrl,
+        });
         chrome.runtime.sendMessage({ type: 'BB_INTERNAL_SNAPSHOT_UPDATED', payload: merged }).catch(() => {});
       }
     } catch {
@@ -718,15 +799,56 @@
 
     await Promise.all([worker(), worker(), worker()]);
 
+    // Fetch upcoming assignments (/calendar/view.php?view=upcoming) & grades (/grade/report/overview/index.php + CampusOnline link)
+    reportProgress(94, 'Récupération des devoirs à rendre & relevé de notes…');
+    let homeworks = [];
+    let boostcampOverviewGrades = [];
+    let campusOnlineGradesUrl = extractCampusOnlineGradesUrl(document);
+
+    try {
+      const calRes = await fetchSameOriginDoc(`${BASE}/calendar/view.php?view=upcoming`);
+      if (!calRes.notModified && calRes.doc) {
+        homeworks = extractUpcomingHomeworks(calRes.doc);
+      }
+    } catch {
+      // Ignore if calendar unavailable
+    }
+
+    try {
+      const grRes = await fetchSameOriginDoc(`${BASE}/grade/report/overview/index.php`);
+      if (!grRes.notModified && grRes.doc) {
+        boostcampOverviewGrades = extractOverviewGrades(grRes.doc);
+      }
+    } catch {
+      // Ignore
+    }
+
+    if (!campusOnlineGradesUrl) {
+      for (const path of ['/home/student/grades', '/home/student']) {
+        try {
+          const homeRes = await fetchSameOriginDoc(`${BASE}${path}`);
+          if (!homeRes.notModified && homeRes.doc) {
+            campusOnlineGradesUrl = extractCampusOnlineGradesUrl(homeRes.doc);
+            if (campusOnlineGradesUrl) break;
+          }
+        } catch {
+          // Ignore
+        }
+      }
+    }
+
     await chrome.storage.local.set({ bbV6SectionCheckpoints: checkpoints });
     const merged = await mergeAndPersistSyncData({
       courses: syncedCourses,
       announcements: allAnnouncements,
+      homeworks,
+      boostcampOverviewGrades,
+      campusOnlineGradesUrl,
       detectedTdGroup: detectedTdRef.value,
     });
 
     const totalFiles = merged.courses.reduce((n, c) => n + (c.resources?.length || 0), 0);
-    reportProgress(100, `${merged.courses.length} cours et ${totalFiles} fichiers synchronisés`);
+    reportProgress(100, `${merged.courses.length} cours, ${totalFiles} fichiers et ${merged.homeworks.length} devoir(s) synchronisés`);
     return merged;
   }
 

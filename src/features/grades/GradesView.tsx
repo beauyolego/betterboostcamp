@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, FileUp, Plus, Target, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileUp, Plus, RefreshCw, Target, Trash2, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import {
   computeRequiredGradeForTarget,
@@ -13,6 +13,8 @@ import { parseBulletinText, type BulletinDraftRow } from '@/lib/bulletin';
 export function GradesView() {
   const grades = useAppStore((s) => s.grades);
   const subjects = useAppStore((s) => s.subjects);
+  const syncing = useAppStore((s) => s.syncing);
+  const triggerSync = useAppStore((s) => s.triggerSync);
   const addGradeItem = useAppStore((s) => s.addGradeItem);
   const deleteGradeItem = useAppStore((s) => s.deleteGradeItem);
   const addSubject = useAppStore((s) => s.addSubject);
@@ -86,10 +88,18 @@ export function GradesView() {
           <button
             type="button"
             className="btn btn-brand btn-sm"
+            disabled={syncing}
+            onClick={triggerSync}
+          >
+            <RefreshCw className="ic-sm" /> {syncing ? 'Synchro…' : 'Synchroniser mes notes Boostcamp'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
             disabled={bulletinBusy}
             onClick={() => bulletinRef.current?.click()}
           >
-            <FileUp className="ic-sm" /> {bulletinBusy ? 'Lecture PDF…' : 'Importer bulletin (PDF)'}
+            <FileUp className="ic-sm" /> {bulletinBusy ? 'Lecture PDF…' : 'Importer PDF'}
           </button>
           <input
             ref={bulletinRef}
