@@ -12,6 +12,8 @@ import {
 } from '@/lib/supabaseClient';
 import { authenticateWithPasskey, isPasskeySupported } from '@/lib/passkeyClient';
 
+const isAzureAuthEnabled = import.meta.env.VITE_AZURE_AUTH_ENABLED === 'true';
+
 export function OnboardingModal() {
   const open = useAppStore((s) => s.onboardingOpen);
   const setOpen = useAppStore((s) => s.setOnboardingOpen);
@@ -21,7 +23,7 @@ export function OnboardingModal() {
 
   const [email, setEmail] = useState(profile.email || '');
   const [pseudo, setPseudo] = useState(profile.pseudo || '');
-  const [authMethod, setAuthMethod] = useState<'microsoft' | 'otp'>('microsoft');
+  const [authMethod, setAuthMethod] = useState<'microsoft' | 'otp'>(isAzureAuthEnabled ? 'microsoft' : 'otp');
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -126,9 +128,10 @@ export function OnboardingModal() {
           </span>
         </div>
 
-        <h1 className="onb-h1">Connexion Omnes Education & Microsoft</h1>
+        <h1 className="onb-h1">Connexion étudiante ECE (@edu.ece.fr)</h1>
         <p className="muted" style={{ margin: '0 0 22px', fontSize: 13.5, lineHeight: 1.55 }}>
-          Chaque espace est personnel et vierge au départ. Aux ouvertures suivantes, connecte-toi en 1 clic avec{' '}
+          Vérification sécurisée par e-mail étudiant <span className="mono">@edu.ece.fr</span> (zéro mot de passe stocké).
+          Aux connexions suivantes, connecte-toi en 1 seconde avec{' '}
           <strong style={{ color: 'var(--text)' }}>Face ID / Touch ID</strong>.
         </p>
 
@@ -147,50 +150,52 @@ export function OnboardingModal() {
             </button>
           )}
 
-          {/* Primary Microsoft Entra ID + Plan B OTP */}
-          <div
-            style={{
-              padding: 14,
-              borderRadius: 14,
-              background: 'var(--recessed)',
-              boxShadow: 'inset 0 0 0 1px var(--line)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 13, fontWeight: 600 }}>Identité @edu.ece.fr</span>
-              <div className="seg quiet">
-                <button
-                  type="button"
-                  className={authMethod === 'microsoft' ? 'active' : ''}
-                  onClick={() => {
-                    setAuthMethod('microsoft');
-                    setOtpSent(false);
-                    setError(null);
-                  }}
-                >
-                  Microsoft Connect
-                </button>
-                <button
-                  type="button"
-                  className={authMethod === 'otp' ? 'active' : ''}
-                  onClick={() => {
-                    setAuthMethod('otp');
-                    setError(null);
-                  }}
-                >
-                  Code OTP (Plan B)
-                </button>
+          {/* Primary @edu.ece.fr verification (OTP / Magic Link) + optional Microsoft Entra ID when enabled */}
+          {isAzureAuthEnabled && (
+            <div
+              style={{
+                padding: 14,
+                borderRadius: 14,
+                background: 'var(--recessed)',
+                boxShadow: 'inset 0 0 0 1px var(--line)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>Identité @edu.ece.fr</span>
+                <div className="seg quiet">
+                  <button
+                    type="button"
+                    className={authMethod === 'otp' ? 'active' : ''}
+                    onClick={() => {
+                      setAuthMethod('otp');
+                      setError(null);
+                    }}
+                  >
+                    E-mail @edu.ece.fr
+                  </button>
+                  <button
+                    type="button"
+                    className={authMethod === 'microsoft' ? 'active' : ''}
+                    onClick={() => {
+                      setAuthMethod('microsoft');
+                      setOtpSent(false);
+                      setError(null);
+                    }}
+                  >
+                    Microsoft Connect
+                  </button>
+                </div>
+              </div>
+              <div className="dim" style={{ fontSize: 12, lineHeight: 1.5 }}>
+                {authMethod === 'microsoft'
+                  ? 'Authentification OAuth 2.0 Microsoft Entra ID (@edu.ece.fr).'
+                  : 'Lien magique / code envoyé directement sur ta boîte Outlook @edu.ece.fr.'}
               </div>
             </div>
-            <div className="dim" style={{ fontSize: 12, lineHeight: 1.5 }}>
-              {authMethod === 'microsoft'
-                ? 'Authentification OAuth 2.0 officielle Microsoft Entra ID (@edu.ece.fr). Zéro mot de passe stocké.'
-                : 'Plan B sans validation DSI : un code à 6 chiffres est envoyé directement sur ta boîte @edu.ece.fr.'}
-            </div>
-          </div>
+          )}
 
           <div className="field">
             <label htmlFor="onb-email">Adresse e-mail étudiante (@edu.ece.fr)</label>
@@ -214,13 +219,16 @@ export function OnboardingModal() {
 
           {authMethod === 'otp' && otpSent && (
             <div className="field">
-              <label htmlFor="onb-otp">Code à 6 chiffres reçu sur {trimmedEmail}</label>
+              <label htmlFor="onb-otp">Lien ou code reçu sur {trimmedEmail}</label>
+              <div className="dim" style={{ fontSize: 12, marginBottom: 6, lineHeight: 1.45 }}>
+                Ouvre ton mail Outlook ECE : clique directement sur le lien de confirmation, ou saisis le code numérique ci-dessous.
+              </div>
               <input
                 id="onb-otp"
                 className="input mono"
                 value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="123456"
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                placeholder="Code reçu par mail"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void handleVerifyOtp();
                 }}
@@ -311,7 +319,7 @@ export function OnboardingModal() {
                 onClick={() => void handleSendOtp()}
               >
                 <Mail className="ic-sm" />
-                {isSupabaseConfigured ? 'Recevoir mon code par mail' : 'Continuer vers Accueil →'}
+                {isSupabaseConfigured ? 'Recevoir mon lien / code par mail' : 'Continuer vers Accueil →'}
               </button>
             )}
           </div>

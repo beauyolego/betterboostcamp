@@ -46,7 +46,7 @@ const VIEW_TITLES: Record<AppView, string> = {
 
 function parseHashRoute(): PublicRoute {
   const h = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase();
-  if (h === 'app') return 'app';
+  if (h === 'app' || h.startsWith('access_token=') || h.startsWith('error=')) return 'app';
   if (h === 'confidentialite' || h === 'privacy') return 'privacy';
   if (h === 'soutien' || h === 'support') return 'support';
   if (typeof window !== 'undefined' && window.location.protocol === 'chrome-extension:') {
