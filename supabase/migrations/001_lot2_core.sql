@@ -1,10 +1,15 @@
 -- =============================================================================
 -- BetterBoostcamp v6 — Lot 2 Core Schema (Supabase Free · Region UE eu-west-3 Paris)
--- Strict PostgreSQL RLS + SECURITY DEFINER + WebAuthn Passkeys + SHA-256 Petition
--- Zero hardcoded personal identity in public source code.
+-- Hardened per official Supabase Postgres & RLS best practices:
+--   • Non-exposed `private` schema for SECURITY DEFINER RLS helpers
+--   • Explicit `TO authenticated` / `TO anon` clauses + `(select auth.uid())`
+--   • REVOKE EXECUTE FROM PUBLIC on privileged RPCs
+--   • Zero hardcoded personal identity in public source code
 -- =============================================================================
 
 create extension if not exists pgcrypto;
+create schema if not exists private;
+revoke all on schema private from public;
 
 -- 1. PROFILES (1 row per verified @edu.ece.fr student)
 create table if not exists public.profiles (
@@ -28,39 +33,47 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
--- Helper functions (SECURITY DEFINER to avoid recursive RLS lookups)
-create or replace function public.current_user_role()
+-- Non-exposed private helpers (never callable directly via PostgREST)
+create or replace function private.current_user_role()
 returns text
 language sql
 stable
 security definer
 set search_path = public
 as $$
-  select coalesce((select role from public.profiles where id = auth.uid()), 'student');
+  select coalesce((select role from public.profiles where id = (select auth.uid())), 'student');
 $$;
 
-create or replace function public.is_staff()
+create or replace function private.is_staff()
 returns boolean
 language sql
 stable
 security definer
 set search_path = public
 as $$
-  select public.current_user_role() in ('admin', 'dev');
+  select private.current_user_role() in ('admin', 'dev');
 $$;
 
-create or replace function public.is_dev()
+create or replace function private.is_dev()
 returns boolean
 language sql
 stable
 security definer
 set search_path = public
 as $$
-  select public.current_user_role() = 'dev';
+  select private.current_user_role() = 'dev';
 $$;
 
--- Automatically create student profile when a user signs up via Microsoft Entra ID or OTP
-create or replace function public.handle_new_user()
+revoke all on function private.current_user_role() from public;
+revoke all on function private.is_staff() from public;
+revoke all on function private.is_dev() from public;
+grant usage on schema private to authenticated;
+grant execute on function private.current_user_role() to authenticated;
+grant execute on function private.is_staff() to authenticated;
+grant execute on function private.is_dev() to authenticated;
+
+-- Automatically create student profile on first Microsoft Entra ID or OTP sign-in
+create or replace function private.handle_new_user()
 returns trigger
 language plpgsql
 security definer
@@ -93,10 +106,10 @@ $$;
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
-  for each row execute function public.handle_new_user();
+  for each row execute function private.handle_new_user();
 
 -- Protect privileged profile columns from direct client-side tampering
-create or replace function public.protect_profile_privileged_columns()
+create or replace function private.protect_profile_privileged_columns()
 returns trigger
 language plpgsql
 security definer
@@ -114,12 +127,12 @@ begin
   end if;
 
   if old.td_locked = true and (new.td_group is distinct from old.td_group or new.td_locked is distinct from old.td_locked) then
-    if not public.is_staff() then
+    if not private.is_staff() then
       raise exception 'Verified TD group is locked. Request a change through moderation.';
     end if;
   end if;
 
-  if new.td_verified is distinct from old.td_verified and not public.is_staff() then
+  if new.td_verified is distinct from old.td_verified and not private.is_staff() then
     raise exception 'td_verified can only be set by server verification.';
   end if;
 
@@ -131,20 +144,22 @@ $$;
 drop trigger if exists trg_protect_profile_columns on public.profiles;
 create trigger trg_protect_profile_columns
   before update on public.profiles
-  for each row execute function public.protect_profile_privileged_columns();
+  for each row execute function private.protect_profile_privileged_columns();
 
 alter table public.profiles enable row level security;
 
 create policy "profiles_select_own_or_staff"
   on public.profiles for select
-  using (auth.uid() = id or public.is_staff());
+  to authenticated
+  using ((select auth.uid()) = id or private.is_staff());
 
 create policy "profiles_update_own"
   on public.profiles for update
-  using (auth.uid() = id)
-  with check (auth.uid() = id);
+  to authenticated
+  using ((select auth.uid()) = id)
+  with check ((select auth.uid()) = id);
 
--- 2. USER WORKSPACE (Lightweight PC <-> Mobile cloud sync: subjects, file index, QCM, grades, homeworks, schedule)
+-- 2. USER WORKSPACE (Lightweight PC <-> Mobile cloud sync)
 create table if not exists public.user_workspace (
   user_id uuid primary key references auth.users (id) on delete cascade,
   academic_year text not null,
@@ -156,8 +171,9 @@ alter table public.user_workspace enable row level security;
 
 create policy "workspace_owner_only"
   on public.user_workspace for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 -- 3. WEBAUTHN PASSKEYS (Face ID / Touch ID / Windows Hello)
 create table if not exists public.webauthn_credentials (
@@ -171,15 +187,19 @@ create table if not exists public.webauthn_credentials (
   last_used_at timestamptz
 );
 
+create index if not exists idx_webauthn_credentials_user_id on public.webauthn_credentials (user_id);
+
 alter table public.webauthn_credentials enable row level security;
 
 create policy "passkeys_select_own"
   on public.webauthn_credentials for select
-  using (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id);
 
 create policy "passkeys_delete_own"
   on public.webauthn_credentials for delete
-  using (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id);
 
 -- Ephemeral WebAuthn challenges (strictly service_role inside Edge Functions, zero client access)
 create table if not exists public.webauthn_challenges (
@@ -191,6 +211,8 @@ create table if not exists public.webauthn_challenges (
   expires_at timestamptz not null default (now() + interval '5 minutes'),
   created_at timestamptz not null default now()
 );
+
+create index if not exists idx_webauthn_challenges_user_id on public.webauthn_challenges (user_id);
 
 alter table public.webauthn_challenges enable row level security;
 
@@ -212,15 +234,18 @@ alter table public.support_signatures enable row level security;
 
 create policy "support_public_read"
   on public.support_signatures for select
+  to anon, authenticated
   using (true);
 
 create policy "support_insert_own"
   on public.support_signatures for insert
-  with check (auth.uid() = user_id);
+  to authenticated
+  with check ((select auth.uid()) = user_id);
 
 create policy "support_delete_own_rgpd"
   on public.support_signatures for delete
-  using (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id);
 
 -- 5. GLOBAL CONFIG (Live announcement banner, Feature Flags, MV3 Remote CSS Selectors)
 create table if not exists public.global_config (
@@ -234,21 +259,25 @@ alter table public.global_config enable row level security;
 
 create policy "global_config_public_read"
   on public.global_config for select
+  to anon, authenticated
   using (true);
 
 create policy "global_config_dev_write"
   on public.global_config for all
-  using (public.is_dev())
-  with check (public.is_dev());
+  to authenticated
+  using (private.is_dev())
+  with check (private.is_dev());
 
-create policy "global_config_admin_announcement"
+create policy "global_config_admin_announcement_update"
   on public.global_config for update
-  using (public.is_staff() and key = 'announcement')
-  with check (public.is_staff() and key = 'announcement');
+  to authenticated
+  using (private.is_staff() and key = 'announcement')
+  with check (private.is_staff() and key = 'announcement');
 
 create policy "global_config_admin_announcement_insert"
   on public.global_config for insert
-  with check (public.is_staff() and key = 'announcement');
+  to authenticated
+  with check (private.is_staff() and key = 'announcement');
 
 -- 6. IMMUTABLE AUDIT LOG (Append-only: zero UPDATE, zero DELETE)
 create table if not exists public.audit_log (
@@ -260,17 +289,21 @@ create table if not exists public.audit_log (
   created_at timestamptz not null default now()
 );
 
+create index if not exists idx_audit_log_actor_id on public.audit_log (actor_id);
+
 alter table public.audit_log enable row level security;
 
 create policy "audit_read_staff"
   on public.audit_log for select
-  using (public.is_staff());
+  to authenticated
+  using (private.is_staff());
 
 create policy "audit_insert_staff"
   on public.audit_log for insert
-  with check (public.is_staff());
+  to authenticated
+  with check (private.is_staff());
 
--- 7. SERVER-SIDE PRIVILEGED RPC FUNCTIONS (SECURITY DEFINER)
+-- 7. SERVER-SIDE PRIVILEGED RPC FUNCTIONS (SECURITY DEFINER, authenticated ONLY)
 create or replace function public.set_user_role(target_user_id uuid, new_role text)
 returns void
 language plpgsql
@@ -278,11 +311,12 @@ security definer
 set search_path = public
 as $$
 declare
+  caller_id uuid := (select auth.uid());
   caller_email text;
   target_email text;
   dev_count int;
 begin
-  if not public.is_dev() then
+  if caller_id is null or not private.is_dev() then
     raise exception 'Forbidden: only dev accounts can assign roles.';
   end if;
 
@@ -290,7 +324,7 @@ begin
     raise exception 'Invalid role: %', new_role;
   end if;
 
-  select email into caller_email from public.profiles where id = auth.uid();
+  select email into caller_email from public.profiles where id = caller_id;
   select email into target_email from public.profiles where id = target_user_id;
 
   if target_email is null then
@@ -309,9 +343,12 @@ begin
     where id = target_user_id;
 
   insert into public.audit_log (actor_id, actor_email, action, target)
-  values (auth.uid(), coalesce(caller_email, 'dev'), 'Role -> ' || new_role, target_email);
+  values (caller_id, coalesce(caller_email, 'dev'), 'Role -> ' || new_role, target_email);
 end;
 $$;
+
+revoke all on function public.set_user_role(uuid, text) from public;
+grant execute on function public.set_user_role(uuid, text) to authenticated;
 
 create or replace function public.lock_verified_td(verified_td text)
 returns void
@@ -319,8 +356,10 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  caller_id uuid := (select auth.uid());
 begin
-  if auth.uid() is null then
+  if caller_id is null then
     raise exception 'Authentication required.';
   end if;
 
@@ -329,16 +368,10 @@ begin
         td_verified = true,
         td_locked = true,
         updated_at = now()
-    where id = auth.uid()
+    where id = caller_id
       and td_locked = false;
 end;
 $$;
 
--- =============================================================================
--- ONE-TIME SERVER BOOTSTRAP (Run manually ONCE in Supabase SQL Editor after your
--- first login — NEVER commit your personal email to GitHub):
---
---   update public.profiles
---   set role = 'dev'
---   where lower(email) = lower('ton.prenom.nom@edu.ece.fr');
--- =============================================================================
+revoke all on function public.lock_verified_td(text) from public;
+grant execute on function public.lock_verified_td(text) to authenticated;
