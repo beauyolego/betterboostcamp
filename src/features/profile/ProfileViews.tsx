@@ -1,4 +1,4 @@
-import { ExternalLink, Fingerprint, Lock, LogOut, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { ExternalLink, Fingerprint, Lock, LogIn, LogOut, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { BANNERS, LOCKED_GLYPS_ASSOS, PROMO_BADGES, RINGS } from '@/adapters/seedData';
 import { useAppStore } from '@/store/useAppStore';
 import { isSupabaseConfigured } from '@/lib/supabaseClient';
@@ -13,6 +13,7 @@ export function ProfileView() {
   const registerPasskeyOnDevice = useAppStore((s) => s.registerPasskeyOnDevice);
   const removePasskey = useAppStore((s) => s.removePasskey);
   const toggleDevPasskeyLock = useAppStore((s) => s.toggleDevPasskeyLock);
+  const setOnboardingOpen = useAppStore((s) => s.setOnboardingOpen);
   const signOutUser = useAppStore((s) => s.signOutUser);
   const showToast = useAppStore((s) => s.showToast);
 
@@ -244,14 +245,24 @@ export function ProfileView() {
               )}
 
               <div className="toolbar-grp" style={{ justifyContent: 'space-between' }}>
-                <button
-                  type="button"
-                  className="btn btn-brand btn-sm"
-                  disabled={!isPasskeySupported()}
-                  onClick={() => void registerPasskeyOnDevice()}
-                >
-                  <Fingerprint className="ic-sm" /> Activer Face ID / Touch ID
-                </button>
+                {isSupabaseConfigured && !cloudConnected ? (
+                  <button
+                    type="button"
+                    className="btn btn-brand btn-sm"
+                    onClick={() => setOnboardingOpen(true)}
+                  >
+                    <LogIn className="ic-sm" /> Se connecter au cloud (@edu.ece.fr)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-brand btn-sm"
+                    disabled={!isPasskeySupported()}
+                    onClick={() => void registerPasskeyOnDevice()}
+                  >
+                    <Fingerprint className="ic-sm" /> Activer Face ID / Touch ID
+                  </button>
+                )}
                 <button type="button" className="btn btn-danger btn-sm" onClick={() => void signOutUser()}>
                   <LogOut className="ic-sm" /> Se déconnecter
                 </button>

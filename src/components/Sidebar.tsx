@@ -10,6 +10,8 @@ import {
   Globe,
   Home,
   LayoutGrid,
+  LogIn,
+  LogOut,
   Mail,
   MessageSquare,
   Moon,
@@ -29,6 +31,7 @@ import {
 } from 'lucide-react';
 import logoPng from '@/assets/logo-betterboostcamp.png';
 import { useAppStore } from '@/store/useAppStore';
+import { isSupabaseConfigured } from '@/lib/supabaseClient';
 import type { AppView } from '@/lib/types';
 
 interface SidebarProps {
@@ -46,6 +49,9 @@ export function Sidebar({ isMobileMode }: SidebarProps) {
   const theme = useAppStore((s) => s.theme);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const profile = useAppStore((s) => s.profile);
+  const cloudConnected = useAppStore((s) => s.cloudConnected);
+  const setOnboardingOpen = useAppStore((s) => s.setOnboardingOpen);
+  const signOutUser = useAppStore((s) => s.signOutUser);
   const simulatedRole = useAppStore((s) => s.simulatedRole);
   const simulatedOffline = useAppStore((s) => s.simulatedOffline);
   const syncing = useAppStore((s) => s.syncing);
@@ -459,6 +465,35 @@ export function Sidebar({ isMobileMode }: SidebarProps) {
                     <span>Actualiser Boostcamp</span>
                   </button>
                 </>
+              )}
+
+              <div className="pop-sep" />
+              {isSupabaseConfigured && !cloudConnected ? (
+                <button
+                  type="button"
+                  className="pop-item"
+                  onClick={() => {
+                    setOnboardingOpen(true);
+                    setOpenMenu('none');
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--brand)', fontWeight: 500 }}>
+                    <LogIn className="ic-sm" /> Se connecter (@edu.ece.fr)
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="pop-item"
+                  onClick={() => {
+                    void signOutUser();
+                    setOpenMenu('none');
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--err)' }}>
+                    <LogOut className="ic-sm" /> Se déconnecter
+                  </span>
+                </button>
               )}
             </div>
           </div>
