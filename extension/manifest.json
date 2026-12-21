@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "BetterBoostcamp v6",
-  "version": "6.0.0",
-  "version_name": "6.0.0 — Lot 3 Pont Boostcamp → Site Web & Boîte mail",
+  "version": "6.0.1",
+  "version_name": "6.0.1 — Lot 3 Synchro Boostcamp auto + Outlook Cloud",
   "description": "Point d'entrée Boostcamp → BetterBoostcamp : synchronise cours, PDF hors ligne, groupe TD, Planning Omnes et Boîte mail. Extension étudiante indépendante.",
   "permissions": [
     "storage",
     "alarms",
     "tabs",
+    "scripting",
     "sidePanel"
   ],
   "host_permissions": [
@@ -15,7 +16,9 @@
     "https://planning-paris.omneseducation.com/*",
     "https://outlook.office.com/*",
     "https://outlook.office365.com/*",
-    "https://ece.glyps.fr/*"
+    "https://outlook.cloud.microsoft/*",
+    "https://ece.glyps.fr/*",
+    "https://beauyolego.github.io/*"
   ],
   "optional_host_permissions": [
     "https://generativelanguage.googleapis.com/*",
@@ -57,7 +60,8 @@
     {
       "matches": [
         "https://outlook.office.com/*",
-        "https://outlook.office365.com/*"
+        "https://outlook.office365.com/*",
+        "https://outlook.cloud.microsoft/*"
       ],
       "js": [
         "content-outlook.js"

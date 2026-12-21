@@ -1,11 +1,11 @@
 /**
- * BetterBoostcamp v6 — Lot 3 Outlook Web Passive Reader (Local only)
- * Plan B when Microsoft Graph Mail.Read is restricted by campus IT:
- * Reads visible inbox headers/snippets locally and stores them in chrome.storage.local
- * for P1/P2/P3 triage & schedule diff inside BetterBoostcamp. Zero external upload.
+ * BetterBoostcamp v6 — Lot 3 Outlook Web Passive Reader (Local only, idempotent)
+ * Works on outlook.cloud.microsoft, outlook.office.com & outlook.office365.com.
  */
 (() => {
   'use strict';
+  if (window.__bbV6OutlookLoaded) return;
+  window.__bbV6OutlookLoaded = true;
 
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
@@ -13,7 +13,6 @@
     const items = [];
     const seen = new Set();
 
-    // Outlook Web React inbox list items carry role="option" and aria-label or data-convid
     const rows = document.querySelectorAll('[role="option"][data-convid], [role="listbox"] [role="option"]');
     for (const row of rows) {
       const convId = row.getAttribute('data-convid') || '';
@@ -57,10 +56,12 @@
     }
 
     if (items.length > 0) {
-      chrome.storage.local.set({
-        bbV6OutlookMails: items,
-        bbV6OutlookSyncedAt: new Date().toISOString(),
-      }).catch(() => {});
+      chrome.storage.local
+        .set({
+          bbV6OutlookMails: items,
+          bbV6OutlookSyncedAt: new Date().toISOString(),
+        })
+        .catch(() => {});
     }
   }
 

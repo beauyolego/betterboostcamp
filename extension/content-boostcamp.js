@@ -1,16 +1,18 @@
 /**
- * BetterBoostcamp v6 — Lot 3 Boostcamp Content Script (Universal, zero ING1 hardcode)
- * Ported & modernized from v5 content.js + library.js + section-sync.js:
- * - Indexes enrolled courses, downloadable files, weekly sections & HTTP checkpoints
- * - Extracts Boostcamp announcements for the unified Boîte mail
- * - Detects & verifies the student's ECE TD group from profile/course metadata
- * - Supports full active sync triggered from BetterBoostcamp Web App via background.js
+ * BetterBoostcamp v6 — Lot 3 Boostcamp Content Script (Universal, idempotent)
+ * Uses verified Omnes Boostcamp endpoints:
+ *   - /course/format/omnes_parcours/my_parcours.php?tab=ongoing&display=semester
+ *   - /user/profile.php (full enrolled courses + Toolbox + TD hints)
+ *   - /home/student & /course/view.php?id=... (sections, tabs & /mod/folder expansion)
  */
 (() => {
   'use strict';
 
   const BASE = 'https://boostcamp.omneseducation.com';
+  const CATALOG_PATH = '/course/format/omnes_parcours/my_parcours.php?tab=ongoing&display=semester';
   if (location.origin !== BASE) return;
+  if (window.__bbV6BoostcampLoaded) return;
+  window.__bbV6BoostcampLoaded = true;
 
   const validId = (id) => /^\d+$/.test(String(id || ''));
   const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
@@ -28,7 +30,14 @@
   function tidyTitle(t) {
     return clean(t)
       .replace(/^\d+\s*[.:-]?\s*/, '')
-      .replace(/\s+(?:PDF|Fichier)$/i, '')
+      .replace(/\s+(?:PDF|Fichier|Dossier)$/i, '')
+      .trim();
+  }
+
+  function tidyCourseCardTitle(t) {
+    return clean(t)
+      .replace(/\b(?:Sciences\s*&\s*Ing[ée]nierie|Sciences Politiques[^0-9]*|Management[^0-9]*)\b/gi, '')
+      .replace(/\d{1,3}\s*%$/g, '')
       .trim();
   }
 
@@ -90,7 +99,7 @@
     return '';
   }
 
-  function extractFileLinks(doc = document, pageUrl = location.href) {
+  function extractFileLinks(doc = document, pageUrl = location.href, includeFolders = false) {
     const found = new Map();
     const nodes = doc.querySelectorAll('a[href],iframe[src],embed[src],object[data]');
     for (const el of nodes) {
@@ -103,7 +112,8 @@
       }
       const raw = el.getAttribute('href') || el.getAttribute('src') || el.getAttribute('data');
       const target = parseFileLink(raw, pageUrl);
-      if (!target || target.kind === 'folder') continue;
+      if (!target) continue;
+      if (!includeFolders && target.kind === 'folder') continue;
 
       const options = [];
       for (const t of [
@@ -127,7 +137,7 @@
           !GENERIC_TITLES.test(t) &&
           !/https?:|sesskey|token=/i.test(t)
       );
-      const title = usable || target.filename || `Ressource ${target.id}` || 'Document';
+      const title = usable || target.filename || (target.kind === 'folder' ? `Dossier ${target.id}` : `Ressource ${target.id}`) || 'Document';
       const section = sectionOf(el, doc);
       const row = {
         title,
@@ -158,15 +168,15 @@
       }
       const id = u.searchParams.get('id');
       if (u.origin !== BASE || u.pathname !== '/course/view.php' || !validId(id)) continue;
-      if (u.searchParams.has('section')) continue;
+      if (u.searchParams.has('section') || u.searchParams.has('lang')) continue;
       const options = [
-        a.querySelector('h2,h3,h4,.coursename,.multiline')?.textContent,
-        a.textContent,
-        a.getAttribute('aria-label'),
+        a.querySelector('h2,h3,h4,.coursename,.multiline,.card-title')?.textContent,
         a.getAttribute('title'),
-      ].map(clean);
+        a.getAttribute('aria-label'),
+        a.textContent,
+      ].map((t) => tidyCourseCardTitle(t));
       const title =
-        options.find((t) => t && t.length >= 2 && t.length < 240 && !/^(?:ouvrir|voir|accéder|en savoir plus)$/i.test(t)) ||
+        options.find((t) => t && t.length >= 2 && t.length < 220 && !/^(?:ouvrir|voir|accéder|en savoir plus|voir tous les parcours)$/i.test(t)) ||
         `Cours ${id}`;
       const old = links.get(id);
       if (!old || old.title === `Cours ${id}`) {
@@ -180,9 +190,10 @@
     const sections = new Map();
     for (const a of doc.querySelectorAll('a[href]')) {
       if (a.matches('.disabled,[aria-disabled="true"],[disabled],[hidden]')) continue;
+      if (a.closest('.langmenu, .usermenu, footer')) continue;
       try {
         const u = new URL(a.getAttribute('href'), pageUrl);
-        if (u.origin !== BASE) continue;
+        if (u.origin !== BASE || u.searchParams.has('lang')) continue;
         if (u.pathname === '/course/view.php' && u.searchParams.get('id') === courseId) {
           const sec = u.searchParams.get('section');
           if (validId(sec)) {
@@ -191,12 +202,60 @@
               sections.set(sec, { n: sec, url, title: clean(a.textContent || a.title) || `Section ${sec}` });
             }
           }
+        } else if (u.pathname === '/course/section.php' && validId(u.searchParams.get('id'))) {
+          const sid = u.searchParams.get('id');
+          const url = `${BASE}/course/section.php?id=${sid}`;
+          if (!sections.has(`s:${sid}`)) {
+            sections.set(`s:${sid}`, { n: `s:${sid}`, url, title: clean(a.textContent || a.title) || `Section ${sid}` });
+          }
         }
       } catch {
         // ignore
       }
     }
     return [...sections.values()].slice(0, 24);
+  }
+
+  function extractCourseTabLinks(doc, courseId, pageUrl) {
+    const tabs = new Map();
+    for (const a of doc.querySelectorAll('a[href]')) {
+      if (a.closest('header,footer,.usermenu,.breadcrumb,.langmenu')) continue;
+      try {
+        const u = new URL(a.getAttribute('href'), pageUrl);
+        if (u.origin !== BASE || u.pathname !== '/course/view.php' || u.searchParams.get('id') !== courseId) continue;
+        if (u.searchParams.has('lang')) continue;
+        const tab = u.searchParams.get('tab');
+        if (validId(tab) && !tabs.has(tab)) {
+          tabs.set(tab, { tab, url: `${BASE}/course/view.php?id=${courseId}&tab=${tab}`, title: clean(a.textContent) || `Onglet ${tab}` });
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return [...tabs.values()];
+  }
+
+  function extractChildCourseLinks(doc, courseId, pageUrl) {
+    const main = doc.querySelector('#region-main') || doc.querySelector('main') || doc.body;
+    if (!main) return [];
+    const found = new Map();
+    for (const a of main.querySelectorAll('a[href]')) {
+      if (a.closest('header,footer,nav,.breadcrumb,[role="navigation"],.langmenu')) continue;
+      try {
+        const u = new URL(a.getAttribute('href'), pageUrl);
+        const id = u.searchParams.get('id');
+        if (u.origin !== BASE || u.pathname !== '/course/view.php' || !validId(id) || id === courseId || u.searchParams.has('section') || u.searchParams.has('lang')) {
+          continue;
+        }
+        const title = tidyCourseCardTitle(a.textContent || a.getAttribute('title') || '');
+        if (title && title.length >= 2 && !found.has(id)) {
+          found.set(id, { id, title, url: `${BASE}/course/view.php?id=${id}` });
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return [...found.values()].slice(0, 6);
   }
 
   function extractCourseTitle(doc = document) {
@@ -239,10 +298,11 @@
     const items = [];
     const seen = new Set();
 
-    // Moodle "Latest announcements" block
     for (const li of doc.querySelectorAll('.block_news_items li.post, .block_news_items .post')) {
       const title = clean(li.querySelector('.info a, .head a, a')?.textContent);
-      const author = clean(li.querySelector('.name, .author')?.textContent) || (courseTitle ? `Annonce · ${courseTitle}` : 'Annonce Boostcamp');
+      const author =
+        clean(li.querySelector('.name, .author')?.textContent) ||
+        (courseTitle ? `Annonce · ${courseTitle}` : 'Annonce Boostcamp');
       const date = clean(li.querySelector('.date, time')?.textContent);
       if (!title || seen.has(norm(title))) continue;
       seen.add(norm(title));
@@ -256,7 +316,6 @@
       });
     }
 
-    // Forum posts on /mod/forum/view.php or /mod/forum/discuss.php
     for (const post of doc.querySelectorAll('.forumpost, tr.discussion')) {
       const subject = clean(post.querySelector('h3, .subject, .topic a, td.topic a')?.textContent);
       const author = clean(post.querySelector('.author a, .author, td.author')?.textContent) || 'Enseignant Boostcamp';
@@ -277,12 +336,6 @@
     return items.slice(0, 25);
   }
 
-  function parseHtmlInert(html) {
-    const tpl = document.createElement('template');
-    tpl.innerHTML = html;
-    return tpl.content;
-  }
-
   async function fetchSameOriginDoc(url, validators = {}) {
     const headers = {};
     if (validators.etag) headers['If-None-Match'] = validators.etag;
@@ -297,7 +350,10 @@
 
     if (res.status === 304) return { notModified: true, url: res.url };
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    if (new URL(res.url).origin !== BASE) throw new Error('Redirection hors Boostcamp (session expirée).');
+    const finalUrl = new URL(res.url);
+    if (finalUrl.origin !== BASE || finalUrl.pathname.startsWith('/login')) {
+      throw new Error('Session Boostcamp expirée — reconnecte-toi sur Boostcamp.');
+    }
     const html = await res.text();
     const doc = new DOMParser().parseFromString(html, 'text/html');
     return {
@@ -352,18 +408,17 @@
     return next;
   }
 
-  // Passive scan whenever the student browses Boostcamp naturally
   async function passiveScanCurrentPage() {
     try {
-      if (/^\/(?:home|login|mentions-legales)(?:\/|$)/.test(location.pathname)) return;
+      if (/^\/(?:login|mentions-legales)(?:\/|$)/.test(location.pathname)) return;
       const url = new URL(location.href);
       const cid = url.pathname === '/course/view.php' ? url.searchParams.get('id') : null;
       const courses = [];
-      let detectedTdGroup = extractTdGroup(document.body?.innerText?.slice(0, 4000) || '');
+      const detectedTdGroup = extractTdGroup(document.body?.innerText?.slice(0, 4000) || '');
 
       if (validId(cid)) {
         const title = extractCourseTitle(document) || `Cours ${cid}`;
-        const resources = extractFileLinks(document, location.href);
+        const resources = extractFileLinks(document, location.href, false);
         const teachers = extractTeachers(document);
         const isToolbox = /toolbox|bo[iî]te\s*[àa]\s*outils/i.test(`${location.href} ${title}`);
         courses.push({
@@ -396,146 +451,252 @@
         chrome.runtime.sendMessage({ type: 'BB_INTERNAL_SNAPSHOT_UPDATED', payload: merged }).catch(() => {});
       }
     } catch {
-      // Never disturb Boostcamp UI
+      // Silent passive scan
     }
   }
 
-  // Active full synchronization triggered by BetterBoostcamp Web App
+  async function crawlSingleCourse(courseInfo, checkpoints, allAnnouncements, detectedTdRef) {
+    const res = await fetchSameOriginDoc(courseInfo.url);
+    if (res.notModified || !res.doc) return null;
+
+    const doc = res.doc;
+    const title = extractCourseTitle(doc) || courseInfo.title;
+    const teachers = extractTeachers(doc);
+    const resourcesMap = new Map();
+    const foldersToExpand = [];
+
+    const ingestDocResources = (targetDoc, targetUrl, fallbackSection = '') => {
+      for (const item of extractFileLinks(targetDoc, targetUrl, true)) {
+        if (item.kind === 'folder') {
+          if (!foldersToExpand.some((f) => f.url === item.url)) {
+            foldersToExpand.push({ url: item.url, title: item.title, section: item.section || fallbackSection });
+          }
+        } else if (!resourcesMap.has(item.url)) {
+          resourcesMap.set(item.url, { ...item, section: item.section || fallbackSection });
+        }
+      }
+    };
+
+    ingestDocResources(doc, res.url);
+    allAnnouncements.push(...extractAnnouncements(doc, title));
+    if (!detectedTdRef.value) {
+      detectedTdRef.value = extractTdGroup(doc.body?.textContent?.slice(0, 4000) || '');
+    }
+
+    // 1. Crawl weekly sections with HTTP conditional validators
+    const secLinks = extractWeeklySectionLinks(doc, courseInfo.id, res.url);
+    for (const sec of secLinks.slice(0, 14)) {
+      const ckKey = `${courseInfo.id}:${sec.n}`;
+      const prevCk = checkpoints[ckKey];
+      if (prevCk && Date.now() - prevCk.at < 3_600_000 && Array.isArray(prevCk.resources)) {
+        for (const r of prevCk.resources) {
+          if (!resourcesMap.has(r.url)) resourcesMap.set(r.url, r);
+        }
+        continue;
+      }
+      try {
+        const secRes = await fetchSameOriginDoc(sec.url, prevCk || {});
+        if (secRes.notModified && prevCk?.resources) {
+          checkpoints[ckKey] = { ...prevCk, at: Date.now() };
+          for (const r of prevCk.resources) {
+            if (!resourcesMap.has(r.url)) resourcesMap.set(r.url, r);
+          }
+        } else if (secRes.doc) {
+          const secFiles = extractFileLinks(secRes.doc, secRes.url, true);
+          const directFiles = [];
+          for (const item of secFiles) {
+            if (item.kind === 'folder') {
+              if (!foldersToExpand.some((f) => f.url === item.url)) {
+                foldersToExpand.push({ url: item.url, title: item.title, section: item.section || sec.title });
+              }
+            } else {
+              const row = { ...item, section: item.section || sec.title };
+              directFiles.push(row);
+              if (!resourcesMap.has(row.url)) resourcesMap.set(row.url, row);
+            }
+          }
+          checkpoints[ckKey] = {
+            at: Date.now(),
+            etag: secRes.etag,
+            modified: secRes.modified,
+            resources: directFiles,
+          };
+        }
+      } catch {
+        // Skip inaccessible section
+      }
+    }
+
+    // 2. Crawl Omnes course tabs (&tab=2 Épisodes, &tab=5 Ressources, or discovered tabs)
+    const tabs = extractCourseTabLinks(doc, courseInfo.id, res.url);
+    const tabUrls =
+      tabs.length > 0
+        ? tabs.slice(0, 5)
+        : secLinks.length === 0
+          ? [
+              { tab: '2', url: `${BASE}/course/view.php?id=${courseInfo.id}&tab=2`, title: 'Épisodes' },
+              { tab: '5', url: `${BASE}/course/view.php?id=${courseInfo.id}&tab=5`, title: 'Ressources' },
+            ]
+          : [];
+
+    for (const t of tabUrls) {
+      try {
+        const tRes = await fetchSameOriginDoc(t.url);
+        if (!tRes.notModified && tRes.doc) {
+          ingestDocResources(tRes.doc, tRes.url, t.title);
+          allAnnouncements.push(...extractAnnouncements(tRes.doc, title));
+        }
+      } catch {
+        // Ignore missing tab
+      }
+    }
+
+    // 3. Expand Moodle folders (/mod/folder/view.php) into individual downloadable files
+    for (const folder of foldersToExpand.slice(0, 12)) {
+      try {
+        const fRes = await fetchSameOriginDoc(folder.url);
+        if (!fRes.notModified && fRes.doc) {
+          const folderSection = [folder.section, folder.title].filter(Boolean).join(' / ');
+          for (const item of extractFileLinks(fRes.doc, fRes.url, false)) {
+            if (!resourcesMap.has(item.url)) {
+              resourcesMap.set(item.url, { ...item, section: folderSection || item.section });
+            }
+          }
+        }
+      } catch {
+        // Skip locked folder
+      }
+    }
+
+    // 4. Child course links (1 level max, e.g. parcours -> semester course)
+    const children = extractChildCourseLinks(doc, courseInfo.id, res.url);
+    const isToolbox = /toolbox|bo[iî]te\s*[àa]\s*outils/i.test(`${courseInfo.url} ${title}`);
+
+    return {
+      course: {
+        id: courseInfo.id,
+        title,
+        url: courseInfo.url,
+        space: isToolbox ? 'toolbox' : 'cours',
+        parentId: courseInfo.parentId,
+        teachers,
+        resources: [...resourcesMap.values()],
+        updated: Date.now(),
+      },
+      children,
+    };
+  }
+
   async function runFullBoostcampSync() {
     const reportProgress = (percent, message) => {
       chrome.runtime.sendMessage({ type: 'BB_INTERNAL_PROGRESS', payload: { percent, message } }).catch(() => {});
     };
 
-    reportProgress(12, 'Lecture de la liste des cours Boostcamp…');
+    reportProgress(10, 'Lecture de tes parcours Boostcamp en cours…');
 
     const discoveredMap = new Map();
-    for (const c of extractCourseLinks(document, location.href)) {
-      discoveredMap.set(c.id, c);
-    }
-
-    // Fetch /my_parcours.php and /my/ to catch all enrolled courses regardless of current page
-    for (const entryPath of ['/my_parcours.php', '/my/']) {
-      try {
-        const fetched = await fetchSameOriginDoc(`${BASE}${entryPath}`);
-        if (!fetched.notModified && fetched.doc) {
-          for (const c of extractCourseLinks(fetched.doc, fetched.url)) {
-            if (!discoveredMap.has(c.id)) discoveredMap.set(c.id, c);
-          }
-        }
-      } catch {
-        // Endpoint may not exist on all Omnes themes; continue cleanly
+    const addDiscovered = (list) => {
+      for (const c of list) {
+        if (!discoveredMap.has(c.id)) discoveredMap.set(c.id, c);
       }
-    }
+    };
 
-    // Detect verified TD group from /user/profile.php
-    reportProgress(24, 'Vérification du groupe de TD sur ton profil Boostcamp…');
-    let detectedTdGroup = extractTdGroup(document.body?.innerText?.slice(0, 5000) || '');
+    // 1. Primary official Omnes ongoing courses catalog (verified SSR 200)
     try {
-      const profRes = await fetchSameOriginDoc(`${BASE}/user/profile.php`);
-      if (!profRes.notModified && profRes.doc) {
-        const profText = profRes.doc.body?.textContent || '';
-        detectedTdGroup = extractTdGroup(profText) || detectedTdGroup;
-        for (const c of extractCourseLinks(profRes.doc, profRes.url)) {
-          if (!discoveredMap.has(c.id)) discoveredMap.set(c.id, c);
-        }
+      const cat = await fetchSameOriginDoc(`${BASE}${CATALOG_PATH}`);
+      if (!cat.notModified && cat.doc) {
+        addDiscovered(extractCourseLinks(cat.doc, cat.url));
       }
     } catch {
-      // Ignore if profile page redirected
+      // Fallback below
     }
 
-    const courseList = [...discoveredMap.values()].slice(0, 28);
+    // 2. Profile page (all enrolled courses, Toolbox & TD group hints)
+    reportProgress(20, 'Récupération du profil Boostcamp & détection du groupe de TD…');
+    const detectedTdRef = { value: extractTdGroup(document.body?.innerText?.slice(0, 5000) || '') };
+    try {
+      const prof = await fetchSameOriginDoc(`${BASE}/user/profile.php`);
+      if (!prof.notModified && prof.doc) {
+        const profText = prof.doc.body?.textContent || '';
+        detectedTdRef.value = extractTdGroup(profText) || detectedTdRef.value;
+        addDiscovered(extractCourseLinks(prof.doc, prof.url));
+      }
+    } catch {
+      // Ignore
+    }
+
+    // 3. Also include courses visible on current tab (/home/student or /course/view.php)
+    addDiscovered(extractCourseLinks(document, location.href));
+    const currentCid = location.pathname === '/course/view.php' ? new URL(location.href).searchParams.get('id') : null;
+    if (validId(currentCid) && !discoveredMap.has(currentCid)) {
+      discoveredMap.set(currentCid, {
+        id: currentCid,
+        title: extractCourseTitle(document) || `Cours ${currentCid}`,
+        url: `${BASE}/course/view.php?id=${currentCid}`,
+      });
+    }
+
+    const queue = [...discoveredMap.values()].slice(0, 45);
+    if (queue.length === 0) {
+      throw new Error('Aucun cours détecté — vérifie que tu es bien connecté sur boostcamp.omneseducation.com.');
+    }
+
     const syncedCourses = [];
     const allAnnouncements = [...extractAnnouncements(document)];
-
     const ckStore = await chrome.storage.local.get(['bbV6SectionCheckpoints']);
     const checkpoints = ckStore.bbV6SectionCheckpoints || {};
+    const seenIds = new Set(queue.map((c) => c.id));
 
-    for (let i = 0; i < courseList.length; i += 1) {
-      const c = courseList[i];
-      const pct = Math.min(92, 30 + Math.round(((i + 1) / Math.max(1, courseList.length)) * 60));
-      reportProgress(pct, `Indexation (${i + 1}/${courseList.length}) : ${c.title}`);
+    // Crawl with light concurrency (3 at a time) for fast, smooth sync
+    let completed = 0;
+    const totalEstimate = () => Math.max(1, queue.length);
 
-      try {
-        const res = await fetchSameOriginDoc(c.url);
-        if (res.notModified || !res.doc) continue;
-        const doc = res.doc;
-        const title = extractCourseTitle(doc) || c.title;
-        const teachers = extractTeachers(doc);
-        const resourcesMap = new Map(extractFileLinks(doc, res.url).map((r) => [r.url, r]));
-        allAnnouncements.push(...extractAnnouncements(doc, title));
-        if (!detectedTdGroup) {
-          detectedTdGroup = extractTdGroup(doc.body?.textContent?.slice(0, 4000) || '');
-        }
+    async function worker() {
+      while (completed < queue.length) {
+        const idx = completed;
+        completed += 1;
+        const item = queue[idx];
+        const pct = Math.min(92, 24 + Math.round(((idx + 1) / totalEstimate()) * 66));
+        reportProgress(pct, `Indexation (${idx + 1}/${queue.length}) : ${item.title}`);
 
-        // Crawl weekly sections with HTTP conditional validators (section-sync.js pattern)
-        const secLinks = extractWeeklySectionLinks(doc, c.id, res.url);
-        for (const sec of secLinks.slice(0, 14)) {
-          const ckKey = `${c.id}:${sec.n}`;
-          const prevCk = checkpoints[ckKey];
-          if (prevCk && Date.now() - prevCk.at < 3_600_000 && Array.isArray(prevCk.resources)) {
-            for (const r of prevCk.resources) {
-              if (!resourcesMap.has(r.url)) resourcesMap.set(r.url, r);
-            }
-            continue;
-          }
-          try {
-            const secRes = await fetchSameOriginDoc(sec.url, prevCk || {});
-            if (secRes.notModified && prevCk?.resources) {
-              checkpoints[ckKey] = { ...prevCk, at: Date.now() };
-              for (const r of prevCk.resources) {
-                if (!resourcesMap.has(r.url)) resourcesMap.set(r.url, r);
+        try {
+          const result = await crawlSingleCourse(item, checkpoints, allAnnouncements, detectedTdRef);
+          if (result) {
+            syncedCourses.push(result.course);
+            if (!item.parentId && queue.length < 60) {
+              for (const child of result.children) {
+                if (!seenIds.has(child.id)) {
+                  seenIds.add(child.id);
+                  queue.push({ ...child, parentId: item.id });
+                }
               }
-            } else if (secRes.doc) {
-              const secFiles = extractFileLinks(secRes.doc, secRes.url).map((r) => ({
-                ...r,
-                section: r.section || sec.title,
-              }));
-              for (const r of secFiles) {
-                if (!resourcesMap.has(r.url)) resourcesMap.set(r.url, r);
-              }
-              checkpoints[ckKey] = {
-                at: Date.now(),
-                etag: secRes.etag,
-                modified: secRes.modified,
-                resources: secFiles,
-              };
             }
-          } catch {
-            // Skip inaccessible section
           }
+        } catch {
+          syncedCourses.push({
+            id: item.id,
+            title: item.title,
+            url: item.url,
+            space: /toolbox|bo[iî]te\s*[àa]\s*outils/i.test(item.title) ? 'toolbox' : 'cours',
+            parentId: item.parentId,
+            resources: [],
+            updated: Date.now(),
+          });
         }
-
-        const isToolbox = /toolbox|bo[iî]te\s*[àa]\s*outils/i.test(`${c.url} ${title}`);
-        syncedCourses.push({
-          id: c.id,
-          title,
-          url: c.url,
-          space: isToolbox ? 'toolbox' : 'cours',
-          teachers,
-          resources: [...resourcesMap.values()],
-          updated: Date.now(),
-        });
-      } catch {
-        // Keep course shell even if one page timed out
-        syncedCourses.push({
-          id: c.id,
-          title: c.title,
-          url: c.url,
-          space: 'cours',
-          resources: [],
-          updated: Date.now(),
-        });
       }
     }
+
+    await Promise.all([worker(), worker(), worker()]);
 
     await chrome.storage.local.set({ bbV6SectionCheckpoints: checkpoints });
     const merged = await mergeAndPersistSyncData({
       courses: syncedCourses,
       announcements: allAnnouncements,
-      detectedTdGroup,
+      detectedTdGroup: detectedTdRef.value,
     });
 
-    reportProgress(100, `${merged.courses.length} cours synchronisés avec BetterBoostcamp`);
+    const totalFiles = merged.courses.reduce((n, c) => n + (c.resources?.length || 0), 0);
+    reportProgress(100, `${merged.courses.length} cours et ${totalFiles} fichiers synchronisés`);
     return merged;
   }
 
@@ -550,8 +711,8 @@
     return false;
   });
 
-  // Discreet Shadow DOM quick launcher button on Boostcamp pages
-  if (!/^\/(?:home|login|mentions-legales)(?:\/|$)/.test(location.pathname)) {
+  // Discreet Shadow DOM quick launcher pill on Boostcamp pages (including /home/student!)
+  if (!/^\/(?:login|mentions-legales)(?:\/|$)/.test(location.pathname) && !document.getElementById('betterboostcamp-v6-pill')) {
     const host = document.createElement('div');
     host.id = 'betterboostcamp-v6-pill';
     host.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:2147483645';

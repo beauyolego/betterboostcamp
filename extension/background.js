@@ -1,15 +1,52 @@
 /**
  * BetterBoostcamp v6 — Lot 3 Chrome MV3 Service Worker (Stateless)
+ * - Auto-injects content scripts into already-open Boostcamp / Outlook / BetterBoostcamp tabs
+ *   using chrome.scripting.executeScript so users never have to reload open tabs.
  * - Point d'entrée officiel Boostcamp → Site Web (https://beauyolego.github.io/betterboostcamp/)
- * - Relaye la synchronisation Boostcamp, le téléchargement binaire sécurisé (filefetch.js),
- *   la détection du groupe TD, la migration auto v5 → v6, le flux Planning Omnes (.ics)
- *   et le proxy HTTPS sans CORS pour les clés API IA.
+ * - Téléchargement binaire authentifié (filefetch.js) → IndexedDB du Site Web
+ * - Migration auto v5 → v6, flux Planning Omnes (.ics) & proxy API IA sans CORS
  */
 
 const WEB_APP_URL = 'https://beauyolego.github.io/betterboostcamp/#/app';
 const EXT_APP_PATH = 'index.html#/app';
 const BOOSTCAMP_ORIGIN = 'https://boostcamp.omneseducation.com';
-const MAX_BRIDGE_FILE_BYTES = 50 * 1024 * 1024; // 50 Mo max over postMessage bridge
+const BOOSTCAMP_CATALOG_URL =
+  'https://boostcamp.omneseducation.com/course/format/omnes_parcours/my_parcours.php?tab=ongoing&display=semester';
+const MAX_BRIDGE_FILE_BYTES = 50 * 1024 * 1024;
+
+async function injectScriptIntoTab(tabId, file) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: [file],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function injectIntoAlreadyOpenTabs() {
+  const tabs = await chrome.tabs.query({});
+  for (const tab of tabs) {
+    if (tab.id === undefined || !tab.url) continue;
+    if (tab.url.startsWith(`${BOOSTCAMP_ORIGIN}/`)) {
+      void injectScriptIntoTab(tab.id, 'content-boostcamp.js');
+    } else if (
+      tab.url.startsWith('https://outlook.office.com/') ||
+      tab.url.startsWith('https://outlook.office365.com/') ||
+      tab.url.startsWith('https://outlook.cloud.microsoft/')
+    ) {
+      void injectScriptIntoTab(tab.id, 'content-outlook.js');
+    } else if (
+      tab.url.startsWith('https://beauyolego.github.io/betterboostcamp') ||
+      tab.url.startsWith('http://localhost:') ||
+      tab.url.startsWith('http://127.0.0.1:')
+    ) {
+      void injectScriptIntoTab(tab.id, 'content-bridge.js');
+    }
+  }
+}
 
 async function openOrFocusBetterBoostcamp(preferExtensionPage = false) {
   const tabs = await chrome.tabs.query({});
@@ -42,6 +79,7 @@ chrome.runtime.onInstalled.addListener(() => {
     bbExtInstalledAt: new Date().toISOString(),
     bbExtVersion: chrome.runtime.getManifest().version,
   });
+  void injectIntoAlreadyOpenTabs();
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -192,7 +230,6 @@ async function buildCombinedSnapshot() {
     detectedTdGroup: null,
   };
 
-  // Automatic legacy v5 -> v6 migration from `course:*` & `page:*` keys
   const courseMap = new Map((v6.courses || []).map((c) => [c.id, c]));
   let legacyV5Count = 0;
 
@@ -248,6 +285,18 @@ async function waitForTabComplete(tabId, timeoutMs = 15000) {
   });
 }
 
+async function sendBoostcampSyncMessage(tabId) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, { type: 'BB_BOOSTCAMP_RUN_SYNC' });
+  } catch {
+    // Tab was probably already open before extension install/reload -> inject script now and retry!
+    const injected = await injectScriptIntoTab(tabId, 'content-boostcamp.js');
+    if (!injected) return null;
+    await new Promise((r) => setTimeout(r, 250));
+    return await chrome.tabs.sendMessage(tabId, { type: 'BB_BOOSTCAMP_RUN_SYNC' });
+  }
+}
+
 async function runSyncOnBoostcampTab(openTabIfMissing = true) {
   const tabs = await chrome.tabs.query({ url: 'https://boostcamp.omneseducation.com/*' });
   let targetTab = tabs.find((t) => t.id !== undefined && !t.url?.includes('/login'));
@@ -255,7 +304,7 @@ async function runSyncOnBoostcampTab(openTabIfMissing = true) {
 
   if (!targetTab && openTabIfMissing) {
     targetTab = await chrome.tabs.create({
-      url: 'https://boostcamp.omneseducation.com/my_parcours.php',
+      url: BOOSTCAMP_CATALOG_URL,
       active: false,
     });
     openedTab = true;
@@ -276,21 +325,27 @@ async function runSyncOnBoostcampTab(openTabIfMissing = true) {
   }
 
   try {
-    const res = await chrome.tabs.sendMessage(targetTab.id, { type: 'BB_BOOSTCAMP_RUN_SYNC' });
+    const res = await sendBoostcampSyncMessage(targetTab.id);
     if (res?.ok) {
       const { payload } = await buildCombinedSnapshot();
       void broadcastToWebApps('BB_BRIDGE_PUSH_SNAPSHOT', payload);
       return { ok: true, payload, openedTab };
     }
-    return { ok: false, error: res?.error || 'Impossible de lire la page Boostcamp (connecte-toi d’abord).' };
-  } catch {
+    return {
+      ok: false,
+      error: res?.error || 'Impossible de lire la page Boostcamp (vérifie que tu es bien connecté).',
+    };
+  } catch (err) {
     const { payload } = await buildCombinedSnapshot();
     if (payload.courses.length > 0) {
       return { ok: true, payload, openedTab };
     }
     return {
       ok: false,
-      error: 'Recharge ton onglet Boostcamp connecté puis clique à nouveau sur Synchroniser.',
+      error:
+        err instanceof Error && err.message
+          ? err.message
+          : 'Connecte-toi sur boostcamp.omneseducation.com puis relance la synchronisation.',
     };
   }
 }
@@ -316,7 +371,6 @@ async function fetchPlanningIcs(rawUrl) {
     return { ok: true, icsText: text };
   }
 
-  // If the student pasted their HTML student page, try discovering an embedded .ics link
   const icsMatch = text.match(/https?:\/\/[^"'<> ]+\.ics(?:\?[^"'<> ]*)?/i);
   if (icsMatch) {
     const icsRes = await fetch(icsMatch[0], { credentials: 'include', signal: AbortSignal.timeout(15000) });

@@ -1,10 +1,12 @@
 /**
  * BetterBoostcamp v6 — Lot 3 Web <-> Extension Bridge Content Script
  * Runs ONLY on https://beauyolego.github.io/betterboostcamp* and local dev servers.
- * Bridges window.postMessage <-> chrome.runtime.sendMessage safely.
+ * Bridges window.postMessage <-> chrome.runtime.sendMessage safely (idempotent).
  */
 (() => {
   'use strict';
+  if (window.__bbV6BridgeLoaded) return;
+  window.__bbV6BridgeLoaded = true;
 
   const ALLOWED_TYPES = new Set([
     'BB_BRIDGE_PING',
@@ -23,7 +25,6 @@
     }
   }
 
-  // Forward requests from the Web App to the MV3 service worker
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
     const data = event.data;
@@ -50,7 +51,6 @@
     }
   });
 
-  // Forward push events from the MV3 service worker to the Web App
   chrome.runtime.onMessage.addListener((message) => {
     if (!message || typeof message !== 'object') return;
     if (typeof message.type === 'string' && message.type.startsWith('BB_BRIDGE_')) {
@@ -58,7 +58,6 @@
     }
   });
 
-  // Announce presence so the Web App immediately detects the installed extension & auto-syncs
   const announce = () => {
     try {
       const manifest = chrome.runtime.getManifest();

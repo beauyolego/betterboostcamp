@@ -221,7 +221,7 @@ export async function requestBoostcampSyncViaBridge(options?: {
       payload?: BoostcampSyncPayload;
       openedTab?: boolean;
       error?: string;
-    }>('BB_BRIDGE_SYNC_BOOSTCAMP', { openTabIfMissing: options?.openTabIfMissing ?? true }, 45000);
+    }>('BB_BRIDGE_SYNC_BOOSTCAMP', { openTabIfMissing: options?.openTabIfMissing ?? true }, 120000);
     return {
       ok: Boolean(res?.ok),
       payload: res?.payload,
