@@ -44,6 +44,10 @@ export interface Subject {
   shortName: string;
   dot: string;
   space: 'courses' | 'toolbox' | 'catalog';
+  semesterTag?: 'S1' | 'S2' | 'toolbox';
+  academicYear?: string;
+  teachers?: string[];
+  pedagogicalProfile?: 'sciences' | 'code' | 'theory';
   coef: number;
 }
 
@@ -58,11 +62,14 @@ export interface CourseFile {
   id: string;
   subjectId: string;
   title: string;
-  ext: 'PDF' | 'IPYNB' | 'C' | 'ZIP';
+  ext: 'PDF' | 'IPYNB' | 'C' | 'ZIP' | 'PPTX' | 'DOCX' | 'PY' | 'TXT' | 'IMG' | 'FILE';
+  mimeType?: string;
   sizeLabel: string;
   pages: number;
   lastPage: number;
   offline: boolean;
+  hasBinaryBlob?: boolean;
+  academicYear?: string;
   isNew?: boolean;
   folder: string;
   contentPages: PdfPageContent[];
@@ -110,6 +117,7 @@ export interface ScheduleEvent {
   subjectId: string;
   title: string;
   day: 0 | 1 | 2 | 3 | 4; // 0=Lun ... 4=Ven
+  dateIso?: string; // YYYY-MM-DD for real multi-week iCal schedules
   start: number; // 9.5 = 09:30
   end: number;
   room: string;
@@ -269,6 +277,16 @@ export interface ApiSettings {
   backupKey: string;
   customModel: string;
   ollamaUrl: string;
+  lastTestedOk?: boolean;
+  lastTestedAt?: string | null;
+  lastTestedModel?: string | null;
+}
+
+export interface AiRearrangeBackup {
+  appliedAt: string;
+  subjects: Subject[];
+  files: CourseFile[];
+  exams: ExamItem[];
 }
 
 export interface MobileStorageSettings {

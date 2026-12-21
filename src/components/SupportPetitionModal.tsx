@@ -138,7 +138,10 @@ export function SupportPetitionModal({ onNavigateSupportPage }: SupportPetitionM
                   {signatures.length}
                 </span>
                 <span className="muted" style={{ fontSize: 12.5 }}>
-                  étudiants · {Object.entries(breakdown).map(([k, v]) => `${k} (${v})`).join(' · ')}
+                  étudiant(s)
+                  {Object.keys(breakdown).length > 0
+                    ? ` · ${Object.entries(breakdown).map(([k, v]) => `${k} (${v})`).join(' · ')}`
+                    : ''}
                 </span>
               </div>
               <div className="mono dim" style={{ fontSize: 11, marginTop: 4 }}>

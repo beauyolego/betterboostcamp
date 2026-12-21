@@ -183,7 +183,7 @@ export function ProfileView() {
   );
 }
 
-export function SyncView() {
+export function SyncView({ isMobileMode = false }: { isMobileMode?: boolean }) {
   const syncing = useAppStore((s) => s.syncing);
   const lastSyncLabel = useAppStore((s) => s.lastSyncLabel);
   const triggerSync = useAppStore((s) => s.triggerSync);
@@ -201,13 +201,24 @@ export function SyncView() {
             <i />
             {simulatedOffline
               ? 'Hors ligne — lecture depuis IndexedDB'
-              : `Dernière synchro : ${lastSyncLabel} · Silencieuse à l’ouverture`}
+              : `Dernière synchro : ${lastSyncLabel}`}
           </span>
         </div>
-        <button type="button" className="btn btn-brand" onClick={triggerSync} disabled={syncing}>
-          <RefreshCw className="ic-sm" /> {syncing ? 'Synchronisation…' : 'Actualiser maintenant'}
-        </button>
+        {!isMobileMode && (
+          <button type="button" className="btn btn-brand" onClick={triggerSync} disabled={syncing}>
+            <RefreshCw className="ic-sm" /> {syncing ? 'Synchronisation…' : 'Actualiser maintenant'}
+          </button>
+        )}
       </header>
+
+      {isMobileMode && (
+        <div className="home-sync-card" style={{ marginBottom: 20 }}>
+          <div style={{ fontWeight: 600, fontSize: 14 }}>Synchronisation Boostcamp réservée au PC</div>
+          <p className="muted" style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.55 }}>
+            La récupération initiale des cours Boostcamp se fait sur ordinateur via l’extension Chrome BetterBoostcamp. Une fois synchronisés sur PC, tes cours sont accessibles ici sur mobile.
+          </p>
+        </div>
+      )}
 
       <div className="equal-col">
         <div className="panel">

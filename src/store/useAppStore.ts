@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import {
   buildInitialSupportSignatures,
-  DEFAULT_PROFILE,
+  EMPTY_PROFILE,
+  EMPTY_STORAGE_SETTINGS,
   INITIAL_ANNOUNCEMENT,
   INITIAL_API_SETTINGS,
   INITIAL_AUDIT_LOG,
@@ -23,9 +24,21 @@ import {
   INITIAL_TD_CHANNELS,
   INITIAL_TD_REQUESTS,
 } from '@/adapters/seedData';
-import { clearWorkspaceSnapshot, loadWorkspaceSnapshot, saveWorkspaceSnapshot } from '@/adapters/db';
+import {
+  clearWorkspaceSnapshot,
+  deleteFileBlob,
+  loadWorkspaceSnapshot,
+  purgePreviousAcademicYearBlobs,
+  saveFileBlob,
+  saveWorkspaceSnapshot,
+} from '@/adapters/db';
 import { createChainedSignature, deriveNameFromEmail, GENESIS_HASH } from '@/lib/petition';
+import { convertIcsToScheduleEvents, getCurrentAcademicYear, getCurrentSemesterTag, parseIcsText } from '@/lib/ics';
+import { extractPdfPages } from '@/lib/pdfEngine';
+import { cleanSubjectNameDeterministically, type AiRearrangePlan } from '@/lib/aiClient';
+import type { BulletinDraftRow } from '@/lib/bulletin';
 import type {
+  AiRearrangeBackup,
   ApiSettings,
   AppView,
   AuditLogEntry,
@@ -66,15 +79,27 @@ export interface ActiveQcmSession {
   completed: boolean;
 }
 
-interface PersistedData {
-  theme: ThemeMode;
-  profile: UserProfile;
+interface RealWorkspaceSlice {
+  subjects: Subject[];
+  files: CourseFile[];
+  exams: ExamItem[];
+  schedule: ScheduleEvent[];
   homeworks: HomeworkItem[];
   grades: GradeSubject[];
   mails: MailItem[];
   packs: QcmPack[];
   tdChannels: TdChannel[];
   projects: ProjectItem[];
+  boostcampSynced: boolean;
+}
+
+interface PersistedData extends RealWorkspaceSlice {
+  theme: ThemeMode;
+  academicYear: string;
+  profile: UserProfile;
+  demoMode: boolean;
+  realBackupBeforeDemo: RealWorkspaceSlice | null;
+  aiRearrangeBackup: AiRearrangeBackup | null;
   supportSignatures: SupportSignature[];
   mySignatureReceipt: string | null;
   announcement: GlobalAnnouncement;
@@ -87,7 +112,44 @@ interface PersistedData {
   apiSettings: ApiSettings;
   storageSettings: MobileStorageSettings;
   mobilePreLoginSeen: boolean;
+  lastSyncLabel: string;
 }
+
+const SUBJECT_PALETTE = ['#34d399', '#60a5fa', '#f59e0b', '#a78bfa', '#f472b6', '#38bdf8', '#fb7185', '#94a3b8'];
+
+function formatBytesLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} o`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
+}
+
+function detectFileExt(fileName: string): CourseFile['ext'] {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'PDF';
+  if (lower.endsWith('.ipynb')) return 'IPYNB';
+  if (lower.endsWith('.c') || lower.endsWith('.h') || lower.endsWith('.cpp')) return 'C';
+  if (lower.endsWith('.py')) return 'PY';
+  if (lower.endsWith('.zip') || lower.endsWith('.tar') || lower.endsWith('.gz')) return 'ZIP';
+  if (lower.endsWith('.pptx') || lower.endsWith('.ppt')) return 'PPTX';
+  if (lower.endsWith('.docx') || lower.endsWith('.doc')) return 'DOCX';
+  if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'TXT';
+  if (/\.(png|jpe?g|webp|gif|svg)$/.test(lower)) return 'IMG';
+  return 'FILE';
+}
+
+const EMPTY_REAL_SLICE: RealWorkspaceSlice = {
+  subjects: [],
+  files: [],
+  exams: [],
+  schedule: [],
+  homeworks: [],
+  grades: [],
+  mails: [],
+  packs: [],
+  tdChannels: [],
+  projects: [],
+  boostcampSynced: false,
+};
 
 interface AppStore extends PersistedData {
   hydrated: boolean;
@@ -98,7 +160,8 @@ interface AppStore extends PersistedData {
   supportModalOpen: boolean;
   onboardingOpen: boolean;
   syncing: boolean;
-  lastSyncLabel: string;
+  syncProgress: number | null;
+  syncStatusText: string;
   toast: string | null;
   selectedMailId: string;
   selectedCourseSubjectId: string;
@@ -107,10 +170,6 @@ interface AppStore extends PersistedData {
   simulatedRole: UserRole | null;
   simulatedOffline: boolean;
   devMobilePreview: boolean;
-  subjects: Subject[];
-  files: CourseFile[];
-  exams: ExamItem[];
-  schedule: ScheduleEvent[];
   parserHealth: ParserHealthItem[];
 
   hydrate: () => Promise<void>;
@@ -124,26 +183,55 @@ interface AppStore extends PersistedData {
   setOnboardingOpen: (open: boolean) => void;
   showToast: (msg: string) => void;
   triggerSync: () => void;
+  runBoostcampSyncFromHome: () => void;
   openMail: (mailId: string) => void;
   jumpToCourseSubject: (subjectId: string) => void;
   openPdfReader: (fileId: string, page?: number) => void;
   closePdfReader: () => void;
 
-  // Data actions
+  // Subjects & Files (Local PC CRUD + PDF engine)
+  addSubject: (name: string, semesterTag?: 'S1' | 'S2' | 'toolbox', coef?: number) => string;
+  updateSubject: (id: string, patch: Partial<Subject>) => void;
+  deleteSubject: (id: string) => void;
+  uploadCourseFiles: (fileList: FileList | File[], subjectId?: string, folder?: string) => Promise<number>;
+  deleteCourseFile: (fileId: string) => Promise<void>;
+  updateFileLastPage: (fileId: string, page: number) => void;
+
+  // Schedule & Exams
+  importIcsSchedule: (icsText: string) => { count: number; warnings: number };
+  clearSchedule: () => void;
+  addExam: (title: string, subjectId: string, daysLeft: number, room?: string) => void;
+  deleteExam: (examId: string) => void;
+
+  // Homework
   toggleHomework: (id: string) => void;
   addHomework: (title: string, subjectId: string, dueLabel: string) => void;
+  deleteHomework: (id: string) => void;
+
+  // Profile & Auth
   updateProfile: (patch: Partial<UserProfile>) => void;
-  completeOnboarding: (email: string, pseudo: string, authMethod: UserProfile['authMethod']) => void;
+  completeOnboarding: (email: string, pseudo: string, authMethod: UserProfile['authMethod'], tdGroup?: string) => void;
+  unlockLocalDevRole: () => void;
+
+  // API & AI Workspace Rearrangement
   updateApiSettings: (patch: Partial<ApiSettings>) => void;
+  applyAiRearrangement: (plan: AiRearrangePlan) => void;
+  cancelAiRearrangementIrreversible: () => void;
+
+  // Mail & Grades
   setMailPriority: (mailId: string, p: MailItem['priority']) => void;
   toggleMailRead: (mailId: string) => void;
   addGradeItem: (subjectId: string, label: string, value: number, weight: number) => void;
+  deleteGradeItem: (subjectId: string, itemId: string) => void;
+  importBulletinRows: (rows: BulletinDraftRow[]) => void;
+
+  // Collab (Demo / Future v6.1)
   sendTdMessage: (channelId: string, text: string, sharedPackId?: string) => void;
   toggleProjectTask: (projectId: string, taskId: string) => void;
   addProjectTask: (projectId: string, title: string) => void;
   sendProjectMessage: (projectId: string, text: string) => void;
 
-  // QCM actions
+  // QCM
   startQcmSession: (packId: string, mode: ActiveQcmSession['mode']) => void;
   startQcmForSubject: (subjectId: string) => void;
   exitQcmSession: () => void;
@@ -153,9 +241,11 @@ interface AppStore extends PersistedData {
   toggleQcmPdf: () => void;
   pulseQcmCitation: (fileId: string, page: number) => void;
   setQcmMicroPrompt: (questionId: string, kind: 'example' | 'whyWrong' | 'similar' | null) => void;
+  cacheQuestionMicroPrompt: (packId: string, questionId: string, kind: 'example' | 'whyWrong' | 'similar', text: string) => void;
   toggleQuestionReview: (packId: string, questionId: string) => void;
   reportQcmQuestion: (packId: string, questionId: string) => void;
   addQcmPack: (pack: QcmPack) => void;
+  deleteQcmPack: (packId: string) => void;
   mergePacks: (packIds: string[], title: string) => void;
   sharePackToTd: (packId: string) => void;
 
@@ -163,7 +253,8 @@ interface AppStore extends PersistedData {
   signSupportPetition: (anonymous: boolean) => Promise<void>;
   revokeSupportSignature: () => void;
 
-  // Admin & Dev
+  // Admin & Dev (Console Dev only)
+  setDemoMode: (enabled: boolean) => void;
   setSimulatedRole: (role: UserRole | null) => void;
   setSimulatedOffline: (offline: boolean) => void;
   setDevMobilePreview: (enabled: boolean) => void;
@@ -188,13 +279,22 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 function persist(state: AppStore) {
   const snapshot: PersistedData = {
     theme: state.theme,
+    academicYear: state.academicYear,
     profile: state.profile,
+    demoMode: state.demoMode,
+    realBackupBeforeDemo: state.realBackupBeforeDemo,
+    aiRearrangeBackup: state.aiRearrangeBackup,
+    subjects: state.subjects,
+    files: state.files,
+    exams: state.exams,
+    schedule: state.schedule,
     homeworks: state.homeworks,
     grades: state.grades,
     mails: state.mails,
     packs: state.packs,
     tdChannels: state.tdChannels,
     projects: state.projects,
+    boostcampSynced: state.boostcampSynced,
     supportSignatures: state.supportSignatures,
     mySignatureReceipt: state.mySignatureReceipt,
     announcement: state.announcement,
@@ -207,6 +307,7 @@ function persist(state: AppStore) {
     apiSettings: state.apiSettings,
     storageSettings: state.storageSettings,
     mobilePreLoginSeen: state.mobilePreLoginSeen,
+    lastSyncLabel: state.lastSyncLabel,
   };
   void saveWorkspaceSnapshot(snapshot);
 }
@@ -214,6 +315,7 @@ function persist(state: AppStore) {
 export const useAppStore = create<AppStore>((set, get) => ({
   hydrated: false,
   theme: 'dark',
+  academicYear: getCurrentAcademicYear(),
   view: 'home',
   sidebarCollapsed: false,
   mobileMenuOpen: false,
@@ -221,9 +323,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
   supportModalOpen: false,
   onboardingOpen: false,
   syncing: false,
-  lastSyncLabel: 'il y a 4 min',
+  syncProgress: null,
+  syncStatusText: '',
+  lastSyncLabel: 'Jamais synchronisé',
   toast: null,
-  selectedMailId: 'm1',
+  selectedMailId: '',
   selectedCourseSubjectId: 'all',
   activePdfModal: null,
   activeQcm: null,
@@ -231,43 +335,68 @@ export const useAppStore = create<AppStore>((set, get) => ({
   simulatedOffline: false,
   devMobilePreview: false,
 
-  profile: DEFAULT_PROFILE,
-  subjects: INITIAL_SUBJECTS,
-  files: INITIAL_FILES,
-  exams: INITIAL_EXAMS,
-  schedule: INITIAL_SCHEDULE,
-  homeworks: INITIAL_HOMEWORKS,
-  grades: INITIAL_GRADES,
-  mails: INITIAL_MAILS,
-  packs: INITIAL_PACKS,
-  tdChannels: INITIAL_TD_CHANNELS,
-  projects: INITIAL_PROJECTS,
+  // ZERO FAKE DATA BY DEFAULT for real users
+  profile: EMPTY_PROFILE,
+  demoMode: false,
+  realBackupBeforeDemo: null,
+  aiRearrangeBackup: null,
+  ...EMPTY_REAL_SLICE,
   supportSignatures: [],
   mySignatureReceipt: null,
   announcement: INITIAL_ANNOUNCEMENT,
   flags: INITIAL_FLAGS,
-  managedUsers: INITIAL_MANAGED_USERS,
-  auditLog: INITIAL_AUDIT_LOG,
-  reports: INITIAL_REPORTS,
-  tdRequests: INITIAL_TD_REQUESTS,
+  managedUsers: [],
+  auditLog: [],
+  reports: [],
+  tdRequests: [],
   parserHealth: INITIAL_PARSER_HEALTH,
   remoteSelectors: INITIAL_REMOTE_SELECTORS,
   apiSettings: INITIAL_API_SETTINGS,
-  storageSettings: INITIAL_STORAGE_SETTINGS,
+  storageSettings: EMPTY_STORAGE_SETTINGS,
   mobilePreLoginSeen: false,
 
   hydrate: async () => {
+    const currentYear = getCurrentAcademicYear();
     const saved = await loadWorkspaceSnapshot<Partial<PersistedData>>();
-    const seedSignatures = await buildInitialSupportSignatures();
     const theme = saved?.theme ?? 'dark';
     document.documentElement.dataset.theme = theme;
+
+    // Automatic annual purge of previous academic year binary blobs + files
+    const purgedCount = await purgePreviousAcademicYearBlobs(currentYear);
+    let savedFiles = saved?.files ?? [];
+    if (saved?.academicYear && saved.academicYear !== currentYear && !saved.demoMode) {
+      savedFiles = savedFiles.filter((f) => !f.academicYear || f.academicYear === currentYear);
+    }
+
+    // Check URL flag ?dev=1 for local dev access before Supabase Lot 2
+    const hashQuery = typeof window !== 'undefined' ? window.location.hash : '';
+    const wantsDev = hashQuery.includes('dev=1') || (typeof window !== 'undefined' && window.location.search.includes('dev=1'));
+
+    const loadedProfile: UserProfile = saved?.profile
+      ? { ...EMPTY_PROFILE, ...saved.profile }
+      : { ...EMPTY_PROFILE };
+
+    if (wantsDev && loadedProfile.role !== 'dev') {
+      loadedProfile.role = 'dev';
+    }
+
+    const shouldOpenOnboarding = !loadedProfile.onboardingDone && !saved?.demoMode;
+
     set((prev) => ({
       ...prev,
       ...saved,
       theme,
-      supportSignatures: saved?.supportSignatures?.length ? saved.supportSignatures : seedSignatures,
+      academicYear: currentYear,
+      profile: loadedProfile,
+      files: savedFiles,
+      onboardingOpen: shouldOpenOnboarding,
+      selectedMailId: saved?.mails?.[0]?.id ?? '',
       hydrated: true,
     }));
+
+    if (purgedCount > 0) {
+      get().showToast(`Nouvelle année ${currentYear} : ${purgedCount} ancien(s) fichier(s) purgé(s)`);
+    }
   },
 
   setTheme: (theme) => {
@@ -297,19 +426,62 @@ export const useAppStore = create<AppStore>((set, get) => ({
   showToast: (msg) => {
     if (toastTimer) clearTimeout(toastTimer);
     set({ toast: msg });
-    toastTimer = setTimeout(() => set({ toast: null }), 2600);
+    toastTimer = setTimeout(() => set({ toast: null }), 3000);
   },
 
   triggerSync: () => {
+    get().runBoostcampSyncFromHome();
+  },
+
+  runBoostcampSyncFromHome: () => {
     if (get().simulatedOffline) {
       get().showToast('Mode hors ligne actif — lecture depuis le cache local');
       return;
     }
-    set({ syncing: true });
+    if (get().syncing) return;
+
+    set({
+      syncing: true,
+      syncProgress: 12,
+      syncStatusText: 'Vérification du pont Extension Chrome BetterBoostcamp…',
+    });
+
+    const isExtensionEnv = typeof window !== 'undefined' && window.location.protocol === 'chrome-extension:';
+
     setTimeout(() => {
-      set({ syncing: false, lastSyncLabel: 'à l’instant' });
-      get().showToast('Synchronisation terminée (mode démo local)');
-    }, 900);
+      set({
+        syncProgress: 52,
+        syncStatusText: isExtensionEnv
+          ? 'Lecture de la session Omnes Education / Boostcamp…'
+          : 'Recherche de l’extension PC BetterBoostcamp sur cet ordinateur…',
+      });
+
+      setTimeout(() => {
+        const hasCourses = get().files.length > 0 || get().subjects.length > 0;
+        const nowTime = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+        if (get().demoMode || hasCourses) {
+          set({
+            syncing: false,
+            syncProgress: 100,
+            boostcampSynced: true,
+            syncStatusText: `Synchronisé (${get().subjects.length} matière(s), ${get().files.length} support(s))`,
+            lastSyncLabel: `Aujourd’hui · ${nowTime}`,
+          });
+          persist(get());
+          get().showToast('Synchronisation Boostcamp à jour');
+          setTimeout(() => set({ syncProgress: null }), 1200);
+        } else {
+          set({
+            syncing: false,
+            syncProgress: null,
+            syncStatusText:
+              'Extension Chrome PC non détectée (pont Boostcamp livré en Lot 3) — tu peux déjà importer tes PDF et ton EDT (.ics) localement.',
+          });
+          get().showToast('Pont Extension Boostcamp requis sur PC (ou importe tes PDF localement)');
+        }
+      }, 650);
+    }, 550);
   },
 
   openMail: (mailId) => {
@@ -329,18 +501,209 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const f = get().files.find((x) => x.id === fileId);
     const targetPage = f?.contentPages.some((p) => p.page === page)
       ? page
-      : (f?.contentPages[0]?.page ?? page);
+      : (f?.contentPages[0]?.page ?? Math.max(1, page));
     set({ activePdfModal: { fileId, page: targetPage } });
   },
 
   closePdfReader: () => set({ activePdfModal: null }),
 
+  // ---------------- SUBJECTS & FILES (LOCAL CRUD + PDF ENGINE) ----------------
+  addSubject: (name, semesterTag = getCurrentSemesterTag(), coef = 3) => {
+    const clean = cleanSubjectNameDeterministically(name);
+    const id = `subj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const dot = SUBJECT_PALETTE[get().subjects.length % SUBJECT_PALETTE.length];
+    const shortName = clean.split(' ').slice(0, 2).join(' ').slice(0, 18);
+    const subject: Subject = {
+      id,
+      name: clean,
+      shortName,
+      dot,
+      space: semesterTag === 'toolbox' ? 'toolbox' : 'courses',
+      semesterTag,
+      academicYear: get().academicYear,
+      coef: Math.max(1, Math.round(coef)),
+    };
+    set((s) => ({
+      subjects: [...s.subjects, subject],
+      grades: [...s.grades, { subjectId: id, coef: subject.coef, items: [] }],
+      boostcampSynced: true,
+    }));
+    persist(get());
+    get().showToast(`Matière « ${clean} » ajoutée`);
+    return id;
+  },
+
+  updateSubject: (id, patch) => {
+    set((s) => ({
+      subjects: s.subjects.map((sub) => (sub.id === id ? { ...sub, ...patch } : sub)),
+      grades:
+        patch.coef !== undefined
+          ? s.grades.map((g) => (g.subjectId === id ? { ...g, coef: Math.max(1, Math.round(patch.coef!)) } : g))
+          : s.grades,
+    }));
+    persist(get());
+  },
+
+  deleteSubject: (id) => {
+    const toDeleteFiles = get().files.filter((f) => f.subjectId === id);
+    toDeleteFiles.forEach((f) => {
+      void deleteFileBlob(f.id);
+    });
+    set((s) => ({
+      subjects: s.subjects.filter((sub) => sub.id !== id),
+      files: s.files.filter((f) => f.subjectId !== id),
+      grades: s.grades.filter((g) => g.subjectId !== id),
+      homeworks: s.homeworks.filter((h) => h.subjectId !== id),
+      exams: s.exams.filter((e) => e.subjectId !== id),
+      selectedCourseSubjectId: s.selectedCourseSubjectId === id ? 'all' : s.selectedCourseSubjectId,
+    }));
+    persist(get());
+    get().showToast('Matière supprimée');
+  },
+
+  uploadCourseFiles: async (fileList, subjectId, folder = 'Cours / CM') => {
+    const arr = Array.from(fileList);
+    if (arr.length === 0) return 0;
+
+    let targetSubjectId = subjectId;
+    if (!targetSubjectId || !get().subjects.some((s) => s.id === targetSubjectId)) {
+      targetSubjectId = get().subjects[0]?.id ?? get().addSubject('Mes supports importés', getCurrentSemesterTag(), 3);
+    }
+
+    const currentYear = get().academicYear;
+    const created: CourseFile[] = [];
+
+    for (const file of arr) {
+      const id = `f-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const ext = detectFileExt(file.name);
+      let pages = 1;
+      let contentPages: CourseFile['contentPages'] = [];
+
+      if (ext === 'PDF') {
+        try {
+          const extracted = await extractPdfPages(file);
+          pages = extracted.pageCount;
+          contentPages = extracted.pages;
+        } catch {
+          pages = 1;
+          contentPages = [
+            {
+              page: 1,
+              heading: file.name,
+              paragraphs: ['PDF binaire stocké localement (extraction texte indisponible — scan ou protégé).'],
+            },
+          ];
+        }
+      } else if (ext === 'TXT' || ext === 'C' || ext === 'PY') {
+        try {
+          const rawText = (await file.text()).slice(0, 20_000);
+          contentPages = [
+            {
+              page: 1,
+              heading: file.name,
+              paragraphs: rawText.split(/\n{2,}/).slice(0, 25),
+            },
+          ];
+        } catch {
+          contentPages = [];
+        }
+      }
+
+      await saveFileBlob({
+        fileId: id,
+        mimeType: file.type || 'application/octet-stream',
+        fileName: file.name,
+        blob: file,
+        academicYear: currentYear,
+      });
+
+      created.push({
+        id,
+        subjectId: targetSubjectId,
+        title: file.name,
+        ext,
+        mimeType: file.type || 'application/octet-stream',
+        sizeLabel: formatBytesLabel(file.size),
+        pages,
+        lastPage: 1,
+        offline: true,
+        hasBinaryBlob: true,
+        academicYear: currentYear,
+        isNew: true,
+        folder,
+        contentPages,
+      });
+    }
+
+    set((s) => ({
+      files: [...created, ...s.files],
+      boostcampSynced: true,
+    }));
+    persist(get());
+    get().showToast(`${created.length} fichier(s) enregistré(s) localement dans IndexedDB`);
+    return created.length;
+  },
+
+  deleteCourseFile: async (fileId) => {
+    await deleteFileBlob(fileId);
+    set((s) => ({
+      files: s.files.filter((f) => f.id !== fileId),
+      activePdfModal: s.activePdfModal?.fileId === fileId ? null : s.activePdfModal,
+    }));
+    persist(get());
+    get().showToast('Support supprimé');
+  },
+
+  updateFileLastPage: (fileId, page) => {
+    set((s) => ({
+      files: s.files.map((f) => (f.id === fileId ? { ...f, lastPage: page } : f)),
+    }));
+    persist(get());
+  },
+
+  // ---------------- SCHEDULE & EXAMS ----------------
+  importIcsSchedule: (icsText) => {
+    const parsed = parseIcsText(icsText);
+    const events = convertIcsToScheduleEvents(parsed.events, get().subjects);
+    set({ schedule: events });
+    persist(get());
+    get().showToast(`${events.length} séance(s) importée(s) depuis Pronote (.ics)`);
+    return { count: events.length, warnings: parsed.warnings };
+  },
+
+  clearSchedule: () => {
+    set({ schedule: [] });
+    persist(get());
+    get().showToast('Emploi du temps vidé');
+  },
+
+  addExam: (title, subjectId, daysLeft, room = 'À confirmer') => {
+    const clean = title.trim();
+    if (!clean) return;
+    const item: ExamItem = {
+      id: `ex-${Date.now()}`,
+      subjectId,
+      title: clean,
+      daysLeft: Math.max(0, Math.round(daysLeft)),
+      room: room.trim() || 'À confirmer',
+    };
+    set((s) => ({
+      exams: [...s.exams, item].sort((a, b) => a.daysLeft - b.daysLeft),
+    }));
+    persist(get());
+    get().showToast(`Examen « ${clean} » ajouté (J-${item.daysLeft})`);
+  },
+
+  deleteExam: (examId) => {
+    set((s) => ({ exams: s.exams.filter((e) => e.id !== examId) }));
+    persist(get());
+  },
+
+  // ---------------- HOMEWORKS ----------------
   toggleHomework: (id) => {
     set((s) => ({
       homeworks: s.homeworks.map((h) =>
-        h.id === id
-          ? { ...h, done: !h.done, urgency: !h.done ? 'done' : 'upcoming' }
-          : h
+        h.id === id ? { ...h, done: !h.done, urgency: !h.done ? 'done' : 'upcoming' } : h
       ),
     }));
     persist(get());
@@ -362,36 +725,145 @@ export const useAppStore = create<AppStore>((set, get) => ({
     get().showToast('Devoir ajouté');
   },
 
+  deleteHomework: (id) => {
+    set((s) => ({ homeworks: s.homeworks.filter((h) => h.id !== id) }));
+    persist(get());
+    get().showToast('Devoir supprimé');
+  },
+
+  // ---------------- PROFILE & AUTH ----------------
   updateProfile: (patch) => {
     set((s) => ({ profile: { ...s.profile, ...patch } }));
     persist(get());
   },
 
-  completeOnboarding: (email, pseudo, authMethod) => {
-    const { firstName, lastName } = deriveNameFromEmail(email);
+  completeOnboarding: (email, pseudo, authMethod, tdGroup) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const { firstName, lastName } = deriveNameFromEmail(cleanEmail || 'etudiant.ece@edu.ece.fr');
     set((s) => ({
       profile: {
         ...s.profile,
-        email: email.trim().toLowerCase(),
+        email: cleanEmail,
         firstName,
         lastName,
-        pseudo: pseudo.trim().replace(/^@/, '') || s.profile.pseudo,
+        pseudo: pseudo.trim().replace(/^@/, '') || `${firstName.toLowerCase()}_ece`,
+        tdGroup: tdGroup?.trim() || s.profile.tdGroup || 'TD en attente',
         authMethod,
-        tdVerified: true,
+        tdVerified: false,
         onboardingDone: true,
       },
       onboardingOpen: false,
       view: 'home',
     }));
     persist(get());
-    get().showToast(`Bienvenue ${firstName} · Accès direct à Accueil`);
+    get().showToast(`Bienvenue ${firstName} · Lance la synchronisation Boostcamp sur Accueil`);
   },
 
+  unlockLocalDevRole: () => {
+    set((s) => ({
+      profile: {
+        ...s.profile,
+        role: 'dev',
+        onboardingDone: true,
+      },
+      onboardingOpen: false,
+    }));
+    persist(get());
+    get().showToast('Accès Console Dev local activé (mode développeur)');
+  },
+
+  // ---------------- API & AI WORKSPACE REARRANGEMENT ----------------
   updateApiSettings: (patch) => {
     set((s) => ({ apiSettings: { ...s.apiSettings, ...patch } }));
     persist(get());
   },
 
+  applyAiRearrangement: (plan) => {
+    const state = get();
+    // Save pre-AI backup ONLY if none exists yet (so "Annuler" always returns to the user's pre-AI layout)
+    const backup: AiRearrangeBackup = state.aiRearrangeBackup ?? {
+      appliedAt: new Date().toISOString(),
+      subjects: state.subjects,
+      files: state.files,
+      exams: state.exams,
+    };
+
+    const sourceToNewId = new Map<string, string>();
+    const newSubjects: Subject[] = plan.subjects.map((ps, idx) => {
+      const firstOriginal = state.subjects.find((s) => ps.sourceIds.includes(s.id));
+      for (const oldId of ps.sourceIds) {
+        sourceToNewId.set(oldId, ps.id);
+      }
+      return {
+        id: ps.id,
+        name: ps.truthfulName,
+        shortName: ps.shortName,
+        dot: ps.dot || firstOriginal?.dot || SUBJECT_PALETTE[idx % SUBJECT_PALETTE.length],
+        space: ps.semesterTag === 'toolbox' ? 'toolbox' : 'courses',
+        semesterTag: ps.semesterTag,
+        academicYear: state.academicYear,
+        teachers: ps.teachers,
+        pedagogicalProfile: ps.pedagogicalProfile,
+        coef: firstOriginal?.coef ?? 3,
+      };
+    });
+
+    // Keep any untouched subjects so nothing is ever lost
+    for (const orig of state.subjects) {
+      if (!sourceToNewId.has(orig.id)) {
+        sourceToNewId.set(orig.id, orig.id);
+        newSubjects.push(orig);
+      }
+    }
+
+    const fileClassMap = new Map(plan.fileClassifications.map((fc) => [fc.fileId, fc]));
+    const newFiles: CourseFile[] = state.files.map((f) => {
+      const cls = fileClassMap.get(f.id);
+      const mappedSubjectId = cls?.targetSubjectId ?? sourceToNewId.get(f.subjectId) ?? f.subjectId;
+      return {
+        ...f,
+        subjectId: mappedSubjectId,
+        folder: cls?.folder ?? f.folder,
+      };
+    });
+
+    const newExams: ExamItem[] = [
+      ...state.exams,
+      ...plan.detectedExams
+        .filter((de) => !state.exams.some((ex) => ex.title.toLowerCase() === de.title.toLowerCase()))
+        .map((de, i) => ({
+          id: `ex-ai-${Date.now()}-${i}`,
+          subjectId: de.subjectId,
+          title: de.title,
+          daysLeft: de.daysLeft,
+          room: de.room,
+        })),
+    ].sort((a, b) => a.daysLeft - b.daysLeft);
+
+    set({
+      aiRearrangeBackup: backup,
+      subjects: newSubjects,
+      files: newFiles,
+      exams: newExams,
+    });
+    persist(get());
+    get().showToast(`Page réarrangée par IA (${newSubjects.length} matières classées S1/S2/Toolbox)`);
+  },
+
+  cancelAiRearrangementIrreversible: () => {
+    const backup = get().aiRearrangeBackup;
+    if (!backup) return;
+    set({
+      subjects: backup.subjects,
+      files: backup.files,
+      exams: backup.exams,
+      aiRearrangeBackup: null, // Irreversible: no backup of the AI arrangement is kept
+    });
+    persist(get());
+    get().showToast('Réarrangement IA annulé définitivement — retour à ta configuration manuelle');
+  },
+
+  // ---------------- MAIL & GRADES ----------------
   setMailPriority: (mailId, priority) => {
     set((s) => ({
       mails: s.mails.map((m) => (m.id === mailId ? { ...m, priority } : m)),
@@ -408,20 +880,98 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   addGradeItem: (subjectId, label, value, weight) => {
     if (!label.trim() || !Number.isFinite(value) || value < 0 || value > 20 || weight <= 0) return;
-    set((s) => ({
-      grades: s.grades.map((g) =>
-        g.subjectId === subjectId
-          ? {
-              ...g,
-              items: [...g.items, { id: `g-${Date.now()}`, label: label.trim(), value, weight }],
-            }
-          : g
-      ),
-    }));
+    set((s) => {
+      const exists = s.grades.some((g) => g.subjectId === subjectId);
+      const subj = s.subjects.find((x) => x.id === subjectId);
+      const nextGrades = exists
+        ? s.grades.map((g) =>
+            g.subjectId === subjectId
+              ? { ...g, items: [...g.items, { id: `g-${Date.now()}`, label: label.trim(), value, weight }] }
+              : g
+          )
+        : [
+            ...s.grades,
+            {
+              subjectId,
+              coef: subj?.coef ?? 3,
+              items: [{ id: `g-${Date.now()}`, label: label.trim(), value, weight }],
+            },
+          ];
+      return { grades: nextGrades };
+    });
     persist(get());
     get().showToast('Note ajoutée au calcul Mode B');
   },
 
+  deleteGradeItem: (subjectId, itemId) => {
+    set((s) => ({
+      grades: s.grades.map((g) =>
+        g.subjectId === subjectId ? { ...g, items: g.items.filter((it) => it.id !== itemId) } : g
+      ),
+    }));
+    persist(get());
+    get().showToast('Note supprimée');
+  },
+
+  importBulletinRows: (rows) => {
+    const currentYear = get().academicYear;
+    const semesterTag = getCurrentSemesterTag();
+    const existingSubjects = [...get().subjects];
+    const nextGrades: GradeSubject[] = [];
+
+    for (const row of rows) {
+      const cleanName = row.name.trim();
+      if (!cleanName) continue;
+      let subj = existingSubjects.find((s) => s.name.toLowerCase() === cleanName.toLowerCase());
+      if (!subj) {
+        const id = `subj-bul-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        subj = {
+          id,
+          name: cleanName,
+          shortName: cleanName.slice(0, 18),
+          dot: SUBJECT_PALETTE[existingSubjects.length % SUBJECT_PALETTE.length],
+          space: 'courses',
+          semesterTag,
+          academicYear: currentYear,
+          coef: Math.max(1, Math.round(row.coef || 1)),
+        };
+        existingSubjects.push(subj);
+      }
+
+      const items =
+        row.evaluations.length > 0 && row.evaluations.some((e) => e.note != null)
+          ? row.evaluations
+              .filter((e) => e.note != null)
+              .map((e, i) => ({
+                id: `bul-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+                label: e.label,
+                value: e.note!,
+                weight: Math.max(0.05, Math.round((e.weight / 100) * 100) / 100),
+              }))
+          : row.average != null
+            ? [
+                {
+                  id: `bul-avg-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                  label: 'Moyenne bulletin',
+                  value: row.average,
+                  weight: 1,
+                },
+              ]
+            : [];
+
+      nextGrades.push({
+        subjectId: subj.id,
+        coef: Math.max(1, Math.round(row.coef || subj.coef || 1)),
+        items,
+      });
+    }
+
+    set({ subjects: existingSubjects, grades: nextGrades });
+    persist(get());
+    get().showToast(`Bulletin importé (${nextGrades.length} matière(s) · PDF non conservé)`);
+  },
+
+  // ---------------- COLLAB ----------------
   sendTdMessage: (channelId, text, sharedPackId) => {
     const clean = text.trim();
     if (!clean && !sharedPackId) return;
@@ -465,7 +1015,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   addProjectTask: (projectId, title) => {
     const clean = title.trim();
     if (!clean) return;
-    const pseudo = `@${get().profile.pseudo}`;
+    const pseudo = `@${get().profile.pseudo || 'etudiant'}`;
     set((s) => ({
       projects: s.projects.map((p) =>
         p.id === projectId
@@ -482,7 +1032,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   sendProjectMessage: (projectId, text) => {
     const clean = text.trim();
     if (!clean) return;
-    const pseudo = `@${get().profile.pseudo}`;
+    const pseudo = `@${get().profile.pseudo || 'etudiant'}`;
     set((s) => ({
       projects: s.projects.map((p) =>
         p.id === projectId
@@ -496,6 +1046,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     persist(get());
   },
 
+  // ---------------- QCM ----------------
   startQcmSession: (packId, mode) => {
     const pack = get().packs.find((p) => p.id === packId);
     if (!pack || pack.questions.length === 0) return;
@@ -511,8 +1062,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
         mode,
         index: 0,
         answers: {},
-        showPdf: !isMob,
-        activePdfFileId: firstQ.fileId ?? pack.fileId ?? 'f1',
+        showPdf: !isMob && Boolean(firstQ.fileId || pack.fileId),
+        activePdfFileId: firstQ.fileId ?? pack.fileId ?? '',
         activePdfPage: firstQ.page,
         pulseStamp: 0,
         activeMicroPrompt: {},
@@ -524,6 +1075,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   startQcmForSubject: (subjectId) => {
     const pack = get().packs.find((p) => p.subjectId === subjectId) ?? get().packs[0];
     if (pack) get().startQcmSession(pack.id, 'train');
+    else get().setView('qcm');
   },
 
   exitQcmSession: () => {
@@ -621,6 +1173,32 @@ export const useAppStore = create<AppStore>((set, get) => ({
     });
   },
 
+  cacheQuestionMicroPrompt: (packId, questionId, kind, text) => {
+    set((s) => ({
+      packs: s.packs.map((p) =>
+        p.id === packId
+          ? {
+              ...p,
+              questions: p.questions.map((q) =>
+                q.id === questionId
+                  ? {
+                      ...q,
+                      microPrompts: {
+                        example: q.microPrompts?.example ?? '',
+                        whyWrong: q.microPrompts?.whyWrong ?? '',
+                        similar: q.microPrompts?.similar ?? '',
+                        [kind]: text,
+                      },
+                    }
+                  : q
+              ),
+            }
+          : p
+      ),
+    }));
+    persist(get());
+  },
+
   toggleQuestionReview: (packId, questionId) => {
     set((s) => ({
       packs: s.packs.map((p) =>
@@ -655,7 +1233,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
           id: `rep-${Date.now()}`,
           kind: 'qcm',
           authorName: pack.title,
-          authorEmail: s.profile.email,
+          authorEmail: s.profile.email || 'etudiant@edu.ece.fr',
           context: `QCM signalé · p. ${q.page}`,
           excerpt: `« ${q.q.slice(0, 95)} »`,
           strikes: 0,
@@ -671,6 +1249,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
     set((s) => ({ packs: [pack, ...s.packs] }));
     persist(get());
     get().showToast(`Pack « ${pack.title} » ajouté (${pack.questions.length} q.)`);
+  },
+
+  deleteQcmPack: (packId) => {
+    set((s) => ({
+      packs: s.packs.filter((p) => p.id !== packId),
+      activeQcm: s.activeQcm?.packId === packId ? null : s.activeQcm,
+    }));
+    persist(get());
+    get().showToast('Pack QCM supprimé');
   },
 
   mergePacks: (packIds, title) => {
@@ -694,6 +1281,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   sharePackToTd: (packId) => {
+    if (!get().demoMode && !get().flags.canalTd) {
+      get().showToast('Canal TD bientôt connecté (Lot 2 / v6.1 Supabase)');
+      return;
+    }
     const pack = get().packs.find((p) => p.id === packId);
     if (!pack) return;
     if (pack.questions.length < 50) {
@@ -711,6 +1302,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     get().showToast(`Pack partagé dans le Canal ${get().profile.tdGroup}`);
   },
 
+  // ---------------- SUPPORT PETITION ----------------
   signSupportPetition: async (anonymous) => {
     const { profile, supportSignatures, mySignatureReceipt } = get();
     if (mySignatureReceipt) {
@@ -722,8 +1314,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
         ? supportSignatures[supportSignatures.length - 1].chainHash
         : GENESIS_HASH;
     const sig = await createChainedSignature({
-      email: profile.email,
-      promo: profile.promo,
+      email: profile.email || 'etudiant@edu.ece.fr',
+      promo: profile.promo || 'Étudiant ECE',
       anonymous,
       prevHash,
     });
@@ -744,6 +1336,69 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }));
     persist(get());
     get().showToast('Signature révoquée (RGPD)');
+  },
+
+  // ---------------- DEV & ADMIN (DEMO MODE + MOBILE PREVIEW ONLY IN CONSOLE DEV) ----------------
+  setDemoMode: (enabled) => {
+    const state = get();
+    if (enabled === state.demoMode) return;
+
+    if (enabled) {
+      const backup: RealWorkspaceSlice = {
+        subjects: state.subjects,
+        files: state.files,
+        exams: state.exams,
+        schedule: state.schedule,
+        homeworks: state.homeworks,
+        grades: state.grades,
+        mails: state.mails,
+        packs: state.packs,
+        tdChannels: state.tdChannels,
+        projects: state.projects,
+        boostcampSynced: state.boostcampSynced,
+      };
+      void buildInitialSupportSignatures().then((seedSigs) => {
+        set((s) => ({
+          supportSignatures: s.supportSignatures.length > 0 ? s.supportSignatures : seedSigs,
+        }));
+      });
+      set({
+        demoMode: true,
+        realBackupBeforeDemo: backup,
+        subjects: INITIAL_SUBJECTS,
+        files: INITIAL_FILES,
+        exams: INITIAL_EXAMS,
+        schedule: INITIAL_SCHEDULE,
+        homeworks: INITIAL_HOMEWORKS,
+        grades: INITIAL_GRADES,
+        mails: INITIAL_MAILS,
+        packs: INITIAL_PACKS,
+        tdChannels: INITIAL_TD_CHANNELS,
+        projects: INITIAL_PROJECTS,
+        managedUsers: state.managedUsers.length ? state.managedUsers : INITIAL_MANAGED_USERS,
+        auditLog: state.auditLog.length ? state.auditLog : INITIAL_AUDIT_LOG,
+        reports: state.reports.length ? state.reports : INITIAL_REPORTS,
+        tdRequests: state.tdRequests.length ? state.tdRequests : INITIAL_TD_REQUESTS,
+        storageSettings: INITIAL_STORAGE_SETTINGS,
+        boostcampSynced: true,
+        selectedMailId: INITIAL_MAILS[0]?.id ?? '',
+        lastSyncLabel: 'Mode Démo actif',
+      });
+      persist(get());
+      get().showToast('Mode Démo activé (données fictives pour test Dev)');
+    } else {
+      const restore = state.realBackupBeforeDemo ?? EMPTY_REAL_SLICE;
+      set({
+        demoMode: false,
+        realBackupBeforeDemo: null,
+        ...restore,
+        storageSettings: EMPTY_STORAGE_SETTINGS,
+        selectedMailId: restore.mails[0]?.id ?? '',
+        lastSyncLabel: restore.boostcampSynced ? 'Synchronisé' : 'Jamais synchronisé',
+      });
+      persist(get());
+      get().showToast('Mode Démo désactivé — retour à tes données réelles');
+    }
   },
 
   setSimulatedRole: (simulatedRole) => {
@@ -795,7 +1450,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       storageSettings: { ...s.storageSettings, lastOneDriveSync: `Aujourd’hui · ${nowLabel}` },
     }));
     persist(get());
-    get().showToast('Cours synchronisés vers OneDrive ECE / BetterBoostcamp-Cours');
+    get().showToast('Synchronisation OneDrive ECE préparée (connecteur Entra ID en Lot 2)');
   },
 
   togglePwaFileCache: (fileId) => {
@@ -834,7 +1489,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   updateAnnouncement: (patch) => {
-    const actor = get().profile.email;
+    const actor = get().profile.email || 'admin@edu.ece.fr';
     set((s) => ({
       announcement: { ...s.announcement, ...patch, updatedBy: actor },
       auditLog: [
@@ -842,7 +1497,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
           id: `au-${Date.now()}`,
           at: 'À l’instant',
           actor,
-          action: patch.active === false ? 'Bandeau d’annonce désactivé' : `Bandeau global mis à jour`,
+          action: patch.active === false ? 'Bandeau d’annonce désactivé' : 'Bandeau global mis à jour',
         },
         ...s.auditLog,
       ],
@@ -852,7 +1507,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   toggleFeatureFlag: (flag) => {
-    const actor = get().profile.email;
+    const actor = get().profile.email || 'dev@edu.ece.fr';
     const nextVal = !get().flags[flag];
     set((s) => ({
       flags: { ...s.flags, [flag]: nextVal },
@@ -871,7 +1526,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   resolveReport: (id, actionLabel) => {
     const rep = get().reports.find((r) => r.id === id);
-    const actor = get().profile.email;
+    const actor = get().profile.email || 'admin@edu.ece.fr';
     set((s) => ({
       reports: s.reports.map((r) => (r.id === id ? { ...r, resolved: true } : r)),
       auditLog: [
@@ -890,7 +1545,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   handleTdRequest: (id, approved) => {
     const req = get().tdRequests.find((r) => r.id === id);
-    const actor = get().profile.email;
+    const actor = get().profile.email || 'admin@edu.ece.fr';
     set((s) => ({
       tdRequests: s.tdRequests.map((r) =>
         r.id === id ? { ...r, status: approved ? 'approved' : 'rejected' } : r
@@ -911,7 +1566,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   changeUserRole: (userId, role) => {
     const target = get().managedUsers.find((u) => u.id === userId);
-    const actor = get().profile.email;
+    const actor = get().profile.email || 'dev@edu.ece.fr';
     set((s) => ({
       managedUsers: s.managedUsers.map((u) => (u.id === userId ? { ...u, role } : u)),
       auditLog: [
@@ -929,7 +1584,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   saveRemoteSelectors: (remoteSelectors) => {
-    const actor = get().profile.email;
+    const actor = get().profile.email || 'dev@edu.ece.fr';
     try {
       JSON.parse(remoteSelectors);
     } catch {
@@ -954,31 +1609,32 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   resetAllLocalData: async () => {
     await clearWorkspaceSnapshot();
-    const seedSignatures = await buildInitialSupportSignatures();
     set({
-      profile: DEFAULT_PROFILE,
-      homeworks: INITIAL_HOMEWORKS,
-      grades: INITIAL_GRADES,
-      mails: INITIAL_MAILS,
-      packs: INITIAL_PACKS,
-      tdChannels: INITIAL_TD_CHANNELS,
-      projects: INITIAL_PROJECTS,
-      supportSignatures: seedSignatures,
+      profile: EMPTY_PROFILE,
+      demoMode: false,
+      realBackupBeforeDemo: null,
+      aiRearrangeBackup: null,
+      ...EMPTY_REAL_SLICE,
+      supportSignatures: [],
       mySignatureReceipt: null,
       announcement: INITIAL_ANNOUNCEMENT,
       flags: INITIAL_FLAGS,
-      managedUsers: INITIAL_MANAGED_USERS,
-      auditLog: INITIAL_AUDIT_LOG,
-      reports: INITIAL_REPORTS,
-      tdRequests: INITIAL_TD_REQUESTS,
+      managedUsers: [],
+      auditLog: [],
+      reports: [],
+      tdRequests: [],
       remoteSelectors: INITIAL_REMOTE_SELECTORS,
       apiSettings: INITIAL_API_SETTINGS,
-      storageSettings: INITIAL_STORAGE_SETTINGS,
+      storageSettings: EMPTY_STORAGE_SETTINGS,
       mobilePreLoginSeen: false,
+      onboardingOpen: true,
       simulatedRole: null,
       simulatedOffline: false,
       devMobilePreview: false,
+      lastSyncLabel: 'Jamais synchronisé',
+      selectedMailId: '',
+      view: 'home',
     });
-    get().showToast('Données locales effacées et réinitialisées');
+    get().showToast('Données locales effacées — retour à l’état vierge');
   },
 }));

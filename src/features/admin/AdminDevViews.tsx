@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Activity, Download, Eye, Megaphone, Save, Shield, Smartphone, Terminal } from 'lucide-react';
+import { Activity, Download, Eye, FlaskConical, Lock, Megaphone, Save, Shield, Smartphone, Terminal } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { buildSupportExportJson } from '@/lib/petition';
 import type { FeatureFlags, UserRole } from '@/lib/types';
@@ -212,15 +212,22 @@ export function AdminView() {
   );
 }
 
-export function DevView() {
+interface DevViewProps {
+  isMobileMode?: boolean;
+  isPcDevFrame?: boolean;
+}
+
+export function DevView({ isMobileMode = false, isPcDevFrame = false }: DevViewProps) {
   const managedUsers = useAppStore((s) => s.managedUsers);
   const auditLog = useAppStore((s) => s.auditLog);
   const flags = useAppStore((s) => s.flags);
   const remoteSelectors = useAppStore((s) => s.remoteSelectors);
+  const demoMode = useAppStore((s) => s.demoMode);
   const simulatedRole = useAppStore((s) => s.simulatedRole);
   const simulatedOffline = useAppStore((s) => s.simulatedOffline);
   const devMobilePreview = useAppStore((s) => s.devMobilePreview);
 
+  const setDemoMode = useAppStore((s) => s.setDemoMode);
   const changeUserRole = useAppStore((s) => s.changeUserRole);
   const toggleFeatureFlag = useAppStore((s) => s.toggleFeatureFlag);
   const saveRemoteSelectors = useAppStore((s) => s.saveRemoteSelectors);
@@ -229,6 +236,25 @@ export function DevView() {
   const setDevMobilePreview = useAppStore((s) => s.setDevMobilePreview);
 
   const [selectorsDraft, setSelectorsDraft] = useState(remoteSelectors);
+
+  // Console Dev strictement indisponible sur vrai mobile (v2.11)
+  if (isMobileMode && !isPcDevFrame) {
+    return (
+      <div className="page-wrap" style={{ maxWidth: 620 }}>
+        <header className="page-head">
+          <div className="page-head-left">
+            <h1 className="page-h1">Console Dev</h1>
+          </div>
+        </header>
+        <div className="panel panel-pad" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Lock className="ic" style={{ color: 'var(--brand)' }} />
+          <span className="muted" style={{ fontSize: 13.5 }}>
+            La Console Dev est accessible uniquement sur ordinateur (les outils de Modération Admin restent disponibles sur mobile).
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   const flagMeta: Array<{ key: keyof FeatureFlags; label: string; desc: string }> = [
     { key: 'assosGlyps', label: 'Assos & badges Glyps', desc: 'Active l’onglet Assos et la lecture des cotisations' },
@@ -311,21 +337,46 @@ export function DevView() {
           <section className="panel">
             <div className="panel-head">
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                <Eye className="ic-sm" style={{ color: 'var(--brand)' }} /> Mode « Voir comme… »
+                <Eye className="ic-sm" style={{ color: 'var(--brand)' }} /> Outils Dev : Mode Démo, Mobile & Aperçus
               </span>
             </div>
             <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div className="toolbar-grp">
-                <button type="button" className={`btn btn-sm ${simulatedRole === null ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole(null)}>
-                  Mon rôle (dev)
-                </button>
-                <button type="button" className={`btn btn-sm ${simulatedRole === 'admin' ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole('admin')}>
-                  Voir en admin
-                </button>
-                <button type="button" className={`btn btn-sm ${simulatedRole === 'student' ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole('student')}>
-                  Voir en student
-                </button>
+              <div className="row lined" style={{ padding: '6px 0' }}>
+                <div className="row-body">
+                  <div className="row-title" style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <FlaskConical className="ic-sm" style={{ color: 'var(--brand)' }} />
+                    Mode Démo (données fictives)
+                  </div>
+                  <div className="row-sub">Injecte des cours, notes, mails et QCM de test sans écraser tes vraies données</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={demoMode}
+                  aria-label="Activer le Mode Démo"
+                  className="switch"
+                  onClick={() => setDemoMode(!demoMode)}
+                />
               </div>
+
+              <div className="row lined" style={{ padding: '6px 0' }}>
+                <div className="row-body">
+                  <div className="row-title" style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Smartphone className="ic-sm" style={{ color: 'var(--brand)' }} />
+                    Utiliser en Mode Mobile sur PC (390 px)
+                  </div>
+                  <div className="row-sub">Ouvre le compagnon mobile ChatGPT interactif directement sur ordinateur</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={devMobilePreview}
+                  aria-label="Activer le Mode Mobile sur PC"
+                  className="switch"
+                  onClick={() => setDevMobilePreview(!devMobilePreview)}
+                />
+              </div>
+
               <div className="row lined" style={{ padding: '6px 0' }}>
                 <div className="row-body">
                   <div className="row-title" style={{ fontSize: 13 }}>Simuler hors ligne</div>
@@ -339,21 +390,17 @@ export function DevView() {
                   onClick={() => setSimulatedOffline(!simulatedOffline)}
                 />
               </div>
-              <div className="row lined" style={{ padding: '6px 0' }}>
-                <div className="row-body">
-                  <div className="row-title" style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <Smartphone className="ic-sm" style={{ color: 'var(--brand)' }} />
-                    Utiliser en Mode Mobile sur PC (390 px)
-                  </div>
-                  <div className="row-sub">Ouvre le compagnon mobile ChatGPT interactif directement sur ordinateur</div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={devMobilePreview}
-                  className="switch"
-                  onClick={() => setDevMobilePreview(!devMobilePreview)}
-                />
+
+              <div className="toolbar-grp" style={{ paddingTop: 4 }}>
+                <button type="button" className={`btn btn-sm ${simulatedRole === null ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole(null)}>
+                  Mon rôle (dev)
+                </button>
+                <button type="button" className={`btn btn-sm ${simulatedRole === 'admin' ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole('admin')}>
+                  Voir en admin
+                </button>
+                <button type="button" className={`btn btn-sm ${simulatedRole === 'student' ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole('student')}>
+                  Voir en student
+                </button>
               </div>
             </div>
           </section>

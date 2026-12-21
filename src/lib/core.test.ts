@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { computeRequiredGradeForTarget, computeSemesterAverage, computeSubjectAverage, formatFrenchGrade } from './grades';
-import { buildCorrectedIcs } from './ics';
+import { buildCorrectedIcs, convertIcsToScheduleEvents, getCurrentAcademicYear, parseIcsText } from './ics';
+import { parseBulletinText } from './bulletin';
+import { AiRearrangePlanSchema, cleanSubjectNameDeterministically, verifyHighlightInFile } from './aiClient';
 import { buildStrict15Prompt, isEligibleForTdShare, parseBbqcmText } from './schemas';
 import { createChainedSignature, deriveNameFromEmail, GENESIS_HASH, verifyLedgerIntegrity } from './petition';
 import { searchWorkspace } from './search';
@@ -174,5 +176,91 @@ describe('Mobile document sharing (OneDrive opt-in, PWA cache, Direct QR)', () =
     expect(
       resolveMobileFileSource(f1, { ...INITIAL_STORAGE_SETTINGS, qrReceivedFileIds: ['f1'] }).mode
     ).toBe('qr');
+  });
+});
+
+describe('Lot 1 real local engines (Pronote iCal, Bulletin PDF, AI Rearrange & Annual purge)', () => {
+  it('parses Pronote RFC 5545 .ics schedules and converts them to weekly events', () => {
+    const sampleIcs = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:ev-1@pronote',
+      'DTSTART:20261214T093000',
+      'DTEND:20261214T113000',
+      'SUMMARY:CM Algèbre linéaire avancée',
+      'LOCATION:Amphi E1',
+      'DESCRIPTION:Enseignant : M. Lemaire',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:ev-2@pronote',
+      'DTSTART:20261216T140000',
+      'DTEND:20261216T160000',
+      'SUMMARY:CM Droit du numérique',
+      'LOCATION:Amphi C',
+      'STATUS:CANCELLED',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    const parsed = parseIcsText(sampleIcs);
+    expect(parsed.events).toHaveLength(2);
+    const converted = convertIcsToScheduleEvents(parsed.events, INITIAL_SUBJECTS);
+    expect(converted).toHaveLength(2);
+    expect(converted[0].day).toBe(0); // Monday
+    expect(converted[0].start).toBe(9.5);
+    expect(converted[0].subjectId).toBe('alg');
+    expect(converted[0].teacher).toBe('M. Lemaire');
+    expect(converted[1].status).toBe('cancelled');
+  });
+
+  it('parses Pronote bulletin PDF extracted text into Mode B integer-coef rows', () => {
+    const sampleBulletin = `
+Bulletin Semestre 1 — ECE Paris
+Algèbre linéaire avancée   4   15,50
+Systèmes embarqués         5   40% 60%   14,00 16,25
+Page 1 / 1
+Moyenne générale 15,20
+`;
+    const rows = parseBulletinText(sampleBulletin);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].name).toBe('Algèbre linéaire avancée');
+    expect(rows[0].coef).toBe(4);
+    expect(rows[0].average).toBe(15.5);
+    expect(rows[1].coef).toBe(5);
+    expect(rows[1].evaluations).toHaveLength(2);
+  });
+
+  it('cleans Boostcamp technical codes while strictly preserving real subject names and validates AI rearrange schema', () => {
+    expect(cleanSubjectNameDeterministically('ING1-S2-2026-2027-PHY104 — Électronique numérique')).toBe(
+      'Électronique numérique'
+    );
+    expect(cleanSubjectNameDeterministically('Algèbre linéaire')).toBe('Algèbre linéaire');
+
+    const plan = AiRearrangePlanSchema.safeParse({
+      subjects: [
+        {
+          id: 'elec',
+          sourceIds: ['s1', 's2'],
+          truthfulName: 'Électronique numérique',
+          shortName: 'Élec num.',
+          semesterTag: 'S2',
+          pedagogicalProfile: 'sciences',
+          dot: '#34d399',
+          teachers: ['M. Garnier'],
+        },
+      ],
+      fileClassifications: [{ fileId: 'f1', targetSubjectId: 'elec', folder: 'Cours / CM' }],
+      detectedExams: [{ subjectId: 'elec', title: 'Partiel Élec', daysLeft: 12, room: 'E204' }],
+    });
+    expect(plan.success).toBe(true);
+  });
+
+  it('verifies QCM citations locally against PDF pages and computes academic year boundaries', () => {
+    expect(verifyHighlightInFile(INITIAL_FILES[0], 6, 'La régularisation L2 (Ridge) ajoute')).toBe(true);
+    expect(verifyHighlightInFile(INITIAL_FILES[0], 6, 'Une phrase totalement inventée hors du cours')).toBe(false);
+    expect(getCurrentAcademicYear(new Date(2026, 9, 10))).toBe('2026-2027'); // Oct 2026
+    expect(getCurrentAcademicYear(new Date(2027, 2, 15))).toBe('2026-2027'); // Mar 2027
+    expect(getCurrentAcademicYear(new Date(2027, 8, 5))).toBe('2027-2028');  // Sept 2027
   });
 });

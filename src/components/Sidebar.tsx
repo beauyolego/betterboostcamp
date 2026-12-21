@@ -9,7 +9,6 @@ import {
   FolderOpen,
   Globe,
   Home,
-  Laptop,
   LayoutGrid,
   Mail,
   MessageSquare,
@@ -20,7 +19,6 @@ import {
   Search,
   Settings,
   Shield,
-  Smartphone,
   Sun,
   Terminal,
   User,
@@ -49,11 +47,11 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
   const setMobileMenuOpen = useAppStore((s) => s.setMobileMenuOpen);
   const setCmdOpen = useAppStore((s) => s.setCmdOpen);
   const setOnboardingOpen = useAppStore((s) => s.setOnboardingOpen);
-  const setDevMobilePreview = useAppStore((s) => s.setDevMobilePreview);
   const setMobilePreLoginSeen = useAppStore((s) => s.setMobilePreLoginSeen);
   const theme = useAppStore((s) => s.theme);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const profile = useAppStore((s) => s.profile);
+  const demoMode = useAppStore((s) => s.demoMode);
   const simulatedRole = useAppStore((s) => s.simulatedRole);
   const simulatedOffline = useAppStore((s) => s.simulatedOffline);
   const syncing = useAppStore((s) => s.syncing);
@@ -61,7 +59,6 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
   const triggerSync = useAppStore((s) => s.triggerSync);
   const homeworks = useAppStore((s) => s.homeworks);
   const mails = useAppStore((s) => s.mails);
-  const tdChannels = useAppStore((s) => s.tdChannels);
   const showToast = useAppStore((s) => s.showToast);
 
   const [openMenu, setOpenMenu] = useState<'none' | 'portals' | 'user' | 'notifs'>('none');
@@ -70,8 +67,7 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
   const effectiveRole = simulatedRole ?? profile.role;
   const openHwCount = homeworks.filter((h) => !h.done).length;
   const unreadP1Count = mails.filter((m) => !m.read && m.priority === 'P1').length;
-  const tdUnread = tdChannels.reduce((acc, c) => acc + c.unread, 0);
-  const initials = `${profile.firstName[0] ?? 'E'}${profile.lastName[0] ?? 'C'}`.toUpperCase();
+  const initials = `${profile.firstName?.[0] ?? 'E'}${profile.lastName?.[0] ?? 'C'}`.toUpperCase();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -105,10 +101,10 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
     { id: 'grades', label: 'Notes', icon: BarChart3 },
   ];
 
-  const navCollab: Array<{ id: AppView; label: string; icon: typeof Mail; count?: number; brand?: boolean }> = [
-    { id: 'mail', label: 'Boîte mail', icon: Mail, count: unreadP1Count || undefined, brand: true },
-    { id: 'td', label: 'Canal TD', icon: MessageSquare, count: tdUnread || undefined },
-    { id: 'projects', label: 'Projets', icon: Users },
+  const navSoon: Array<{ id: AppView; label: string; icon: typeof Users; toastMsg: string }> = [
+    { id: 'td', label: 'Canal TD', icon: MessageSquare, toastMsg: 'Canal TD — bientôt disponible (Lot 2 Supabase)' },
+    { id: 'projects', label: 'Projets', icon: Users, toastMsg: 'Projets — bientôt disponible (Lot 2 Supabase)' },
+    { id: 'assos', label: 'Assos', icon: UserPlus, toastMsg: 'Assos (Glyps) — bientôt connecté' },
   ];
 
   const go = (v: AppView) => {
@@ -217,38 +213,36 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
 
           <div className="nav-sep" />
 
-          {navCollab.map((item) => {
+          <button
+            type="button"
+            className={`nav-btn ${view === 'mail' ? 'active' : ''}`}
+            onClick={() => go('mail')}
+            title="Boîte mail"
+          >
+            <Mail className="ic" />
+            <span className="lbl">Boîte mail</span>
+            {unreadP1Count > 0 && <span className="nav-num is-brand">{unreadP1Count}</span>}
+          </button>
+
+          {navSoon.map((item) => {
             const Icon = item.icon;
             return (
               <button
                 key={item.id}
                 type="button"
-                className={`nav-btn ${view === item.id ? 'active' : ''}`}
-                onClick={() => go(item.id)}
-                title={item.label}
+                className={`nav-btn ${demoMode && item.id !== 'assos' ? '' : 'nav-soon'} ${view === item.id ? 'active' : ''}`}
+                onClick={() => {
+                  go(item.id);
+                  if (!demoMode || item.id === 'assos') showToast(item.toastMsg);
+                }}
+                title={`${item.label} — Bientôt disponible`}
               >
                 <Icon className="ic" />
                 <span className="lbl">{item.label}</span>
-                {item.count !== undefined && (
-                  <span className={`nav-num ${item.brand ? 'is-brand' : ''}`}>{item.count}</span>
-                )}
+                {(!demoMode || item.id === 'assos') && <span className="soon-tag">Bientôt</span>}
               </button>
             );
           })}
-
-          <button
-            type="button"
-            className={`nav-btn nav-soon ${view === 'assos' ? 'active' : ''}`}
-            onClick={() => {
-              go('assos');
-              showToast('Assos (Glyps) — bientôt connecté');
-            }}
-            title="Assos (Glyps) — Bientôt disponible"
-          >
-            <UserPlus className="ic" />
-            <span className="lbl">Assos</span>
-            <span className="soon-tag">Bientôt</span>
-          </button>
         </nav>
 
         <div className="sb-foot">
@@ -288,7 +282,7 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
                   {profile.firstName} {profile.lastName}
                 </div>
                 <div className="sb-user-sub">
-                  {profile.promo} · {profile.tdGroup}
+                  {profile.tdGroup || (profile.email ? 'Connecté ECE' : 'Non connecté')}
                 </div>
               </div>
             </button>
@@ -304,15 +298,18 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
                 <Bell className="ic" />
                 {unreadP1Count > 0 && <span className="notif-pip" />}
               </button>
-              <button
-                type="button"
-                className="btn-circle sm"
-                onClick={toggleTheme}
-                title={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
-                aria-label="Changer le thème"
-              >
-                {theme === 'dark' ? <Sun className="ic" /> : <Moon className="ic" />}
-              </button>
+              {/* Sur mobile, le réglage Clair/Sombre est déplacé dans Paramètres (v2.11) */}
+              {!isMobileMode && (
+                <button
+                  type="button"
+                  className="btn-circle sm"
+                  onClick={toggleTheme}
+                  title={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
+                  aria-label="Changer le thème"
+                >
+                  {theme === 'dark' ? <Sun className="ic" /> : <Moon className="ic" />}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -321,7 +318,7 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
         {openMenu === 'portals' && (
           <div
             className="popover sb-local-popover"
-            style={{ left: !isMobileMode && sidebarCollapsed ? 64 : 12, bottom: 96, width: 236 }}
+            style={{ left: !isMobileMode && sidebarCollapsed ? 64 : 12, bottom: 110, width: 236 }}
           >
             <div className="pop-pad">
               {[
@@ -351,44 +348,52 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
         {openMenu === 'notifs' && (
           <div
             className="popover sb-local-popover"
-            style={{ left: !isMobileMode && sidebarCollapsed ? 64 : 12, bottom: 60, width: 266 }}
+            style={{ left: !isMobileMode && sidebarCollapsed ? 64 : 12, bottom: 72, width: 266 }}
           >
             <div className="pop-pad">
               <div style={{ padding: '6px 10px', fontSize: 12, fontWeight: 600 }}>Notifications</div>
-              {mails
-                .filter((m) => m.priority === 'P1')
-                .slice(0, 3)
-                .map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className="pop-item"
-                    onClick={() => {
-                      useAppStore.getState().openMail(m.id);
-                      setOpenMenu('none');
-                      setMobileMenuOpen(false);
-                    }}
-                  >
-                    <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.subject}</span>
-                    <span className="mono dim" style={{ fontSize: 11 }}>{m.at}</span>
-                  </button>
-                ))}
+              {mails.filter((m) => m.priority === 'P1').length === 0 ? (
+                <div className="dim" style={{ padding: '8px 10px', fontSize: 12.5 }}>
+                  Aucune alerte urgente.
+                </div>
+              ) : (
+                mails
+                  .filter((m) => m.priority === 'P1')
+                  .slice(0, 3)
+                  .map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className="pop-item"
+                      onClick={() => {
+                        useAppStore.getState().openMail(m.id);
+                        setOpenMenu('none');
+                        setMobileMenuOpen(false);
+                      }}
+                    >
+                      <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {m.subject}
+                      </span>
+                      <span className="mono dim" style={{ fontSize: 11 }}>{m.at}</span>
+                    </button>
+                  ))
+              )}
             </div>
           </div>
         )}
 
-        {/* ChatGPT-style Bottom-Left Profile Dropdown */}
+        {/* ChatGPT-style Bottom-Left Profile Dropdown (NO Mode Démo & NO Mode Mobile PC here!) */}
         {openMenu === 'user' && (
           <div
             className="popover sb-local-popover"
-            style={{ left: !isMobileMode && sidebarCollapsed ? 64 : 12, bottom: 58, width: 252 }}
+            style={{ left: !isMobileMode && sidebarCollapsed ? 64 : 12, bottom: 72, width: 252 }}
           >
             <div className="pop-pad">
               <button type="button" className="pop-item" onClick={() => go('profile')}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                   <User className="ic-sm" /> Mon profil
                 </span>
-                <span className="mono dim" style={{ fontSize: 11 }}>@{profile.pseudo}</span>
+                {profile.pseudo && <span className="mono dim" style={{ fontSize: 11 }}>@{profile.pseudo}</span>}
               </button>
 
               <a
@@ -418,6 +423,7 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
                 <span className="dim">→</span>
               </button>
 
+              {/* Admin conserve 100 % de ses droits sur mobile comme sur PC */}
               {(effectiveRole === 'admin' || effectiveRole === 'dev') && (
                 <>
                   <div className="pop-sep" />
@@ -430,61 +436,45 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
                 </>
               )}
 
-              {effectiveRole === 'dev' && (
-                <>
-                  <button type="button" className="pop-item" onClick={() => go('dev')}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                      <Terminal className="ic-sm" /> Console Dev
-                    </span>
-                    <span className="role-pill is-dev">Dev</span>
-                  </button>
-                  {isPcDevFrame ? (
-                    <button
-                      type="button"
-                      className="pop-item"
-                      style={{ color: 'var(--brand)' }}
-                      onClick={() => {
-                        setOpenMenu('none');
-                        setMobileMenuOpen(false);
-                        onExitPcDevFrame();
-                      }}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                        <Laptop className="ic-sm" /> Revenir en vue Desktop
-                      </span>
-                    </button>
-                  ) : (
-                    !isMobileMode && (
-                      <button
-                        type="button"
-                        className="pop-item"
-                        onClick={() => {
-                          setOpenMenu('none');
-                          setDevMobilePreview(true);
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <Smartphone className="ic-sm" /> Mode Mobile (PC)
-                        </span>
-                        <span className="mono dim" style={{ fontSize: 11 }}>390 px</span>
-                      </button>
-                    )
-                  )}
-                </>
+              {/* Console Dev strictement réservée au PC (masquée sur vrai mobile) */}
+              {effectiveRole === 'dev' && !isMobileMode && (
+                <button type="button" className="pop-item" onClick={() => go('dev')}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <Terminal className="ic-sm" /> Console Dev
+                  </span>
+                  <span className="role-pill is-dev">Dev</span>
+                </button>
+              )}
+
+              {isPcDevFrame && (
+                <button
+                  type="button"
+                  className="pop-item"
+                  style={{ color: 'var(--brand)' }}
+                  onClick={() => {
+                    setOpenMenu('none');
+                    setMobileMenuOpen(false);
+                    onExitPcDevFrame();
+                  }}
+                >
+                  <span>Quitter l’aperçu mobile</span>
+                </button>
               )}
 
               <div className="pop-sep" />
 
-              <button
-                type="button"
-                className="pop-item"
-                onClick={() => {
-                  triggerSync();
-                  setOpenMenu('none');
-                }}
-              >
-                <span>Actualiser maintenant</span>
-              </button>
+              {!isMobileMode && (
+                <button
+                  type="button"
+                  className="pop-item"
+                  onClick={() => {
+                    triggerSync();
+                    setOpenMenu('none');
+                  }}
+                >
+                  <span>Actualiser Boostcamp</span>
+                </button>
+              )}
               {isMobileMode && (
                 <button
                   type="button"
@@ -495,7 +485,7 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
                     setMobileMenuOpen(false);
                   }}
                 >
-                  <span>Revoir l’info pré-connexion</span>
+                  <span>Info compte mobile</span>
                 </button>
               )}
               <button
@@ -507,7 +497,7 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
                   setMobileMenuOpen(false);
                 }}
               >
-                <span>Revoir la 1re connexion</span>
+                <span>Connexion Omnes / Microsoft</span>
               </button>
               <button
                 type="button"

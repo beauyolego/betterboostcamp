@@ -49,13 +49,41 @@ export const LOCKED_GLYPS_ASSOS = [
   'ECE Sport',
 ] as const;
 
+export const EMPTY_PROFILE: UserProfile = {
+  email: '',
+  firstName: 'Étudiant',
+  lastName: 'ECE',
+  pseudo: '',
+  promo: '',
+  semester: 'Semestre 1',
+  tdGroup: '',
+  tdVerified: false,
+  authMethod: 'microsoft',
+  role: 'student',
+  bio: '',
+  bannerId: 'pine',
+  ringId: 'emerald',
+  promoBadges: [],
+  onboardingDone: false,
+};
+
+export const EMPTY_STORAGE_SETTINGS: MobileStorageSettings = {
+  mobileShareEnabled: false,
+  oneDriveScope: 'all',
+  oneDriveSubjectIds: [],
+  pwaAutoCache: true,
+  pwaCachedFileIds: [],
+  qrReceivedFileIds: [],
+  lastOneDriveSync: null,
+};
+
 export const DEFAULT_PROFILE: UserProfile = {
   email: 'camille.durand@edu.ece.fr',
   firstName: 'Camille',
   lastName: 'Durand',
   pseudo: 'cam_dev',
   promo: 'Promo 2029',
-  semester: 'Semestre 3',
+  semester: 'Semestre 1',
   tdGroup: 'TD 04',
   tdVerified: true,
   authMethod: 'demo',
@@ -63,17 +91,17 @@ export const DEFAULT_PROFILE: UserProfile = {
   bio: 'Étudiant ECE · Révisions QCM, systèmes embarqués et ML.',
   bannerId: 'pine',
   ringId: 'emerald',
-  promoBadges: ['Promo 2029', 'Semestre 3'],
+  promoBadges: ['Promo 2029', 'Semestre 1'],
   onboardingDone: true,
 };
 
 export const INITIAL_SUBJECTS: Subject[] = [
-  { id: 'ml', name: 'Apprentissage automatique', shortName: 'ML', dot: '#34d399', space: 'courses', coef: 5 },
-  { id: 'emb', name: 'Systèmes embarqués', shortName: 'STM32', dot: '#60a5fa', space: 'courses', coef: 5 },
-  { id: 'alg', name: 'Algèbre linéaire avancée', shortName: 'Algèbre', dot: '#f59e0b', space: 'courses', coef: 4 },
-  { id: 'web', name: 'Architecture Web & API', shortName: 'Web & API', dot: '#a78bfa', space: 'courses', coef: 4 },
-  { id: 'law', name: 'Droit du numérique', shortName: 'Droit', dot: '#f472b6', space: 'courses', coef: 3 },
-  { id: 'com', name: 'Communication technique', shortName: 'Comm.', dot: '#94a3b8', space: 'toolbox', coef: 3 },
+  { id: 'ml', name: 'Apprentissage automatique', shortName: 'ML', dot: '#34d399', space: 'courses', semesterTag: 'S1', pedagogicalProfile: 'sciences', coef: 5 },
+  { id: 'emb', name: 'Systèmes embarqués', shortName: 'STM32', dot: '#60a5fa', space: 'courses', semesterTag: 'S1', pedagogicalProfile: 'code', coef: 5 },
+  { id: 'alg', name: 'Algèbre linéaire avancée', shortName: 'Algèbre', dot: '#f59e0b', space: 'courses', semesterTag: 'S1', pedagogicalProfile: 'sciences', coef: 4 },
+  { id: 'web', name: 'Architecture Web & API', shortName: 'Web & API', dot: '#a78bfa', space: 'courses', semesterTag: 'S2', pedagogicalProfile: 'code', coef: 4 },
+  { id: 'law', name: 'Droit du numérique', shortName: 'Droit', dot: '#f472b6', space: 'courses', semesterTag: 'S2', pedagogicalProfile: 'theory', coef: 3 },
+  { id: 'com', name: 'Communication technique', shortName: 'Comm.', dot: '#94a3b8', space: 'toolbox', semesterTag: 'toolbox', pedagogicalProfile: 'theory', coef: 3 },
 ];
 
 export const INITIAL_FILES: CourseFile[] = [
@@ -574,7 +602,7 @@ export const INITIAL_ANNOUNCEMENT: GlobalAnnouncement = {
 
 export const INITIAL_FLAGS: FeatureFlags = {
   assosGlyps: false,
-  canalTd: true,
+  canalTd: false,
   promoLibrary: false,
   maintenanceMode: false,
   geminiMultimodal: true,

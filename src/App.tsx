@@ -225,21 +225,21 @@ export function App() {
           )}
 
           <main style={{ flex: 1, minWidth: 0 }}>
-            {view === 'home' && <HomeView />}
-            {view === 'courses' && <CoursesView />}
+            {view === 'home' && <HomeView isMobileMode={isMobileMode} />}
+            {view === 'courses' && <CoursesView isMobileMode={isMobileMode} />}
             {view === 'qcm' && <QcmView isMobileMode={isMobileMode} />}
-            {view === 'calendar' && <CalendarView />}
+            {view === 'calendar' && <CalendarView isMobileMode={isMobileMode} />}
             {view === 'homework' && <HomeworkView />}
             {view === 'grades' && <GradesView />}
-            {view === 'mail' && <MailView />}
-            {view === 'td' && <TdView />}
+            {view === 'mail' && <MailView isMobileMode={isMobileMode} />}
+            {view === 'td' && <TdView isMobileMode={isMobileMode} />}
             {view === 'projects' && <ProjectsView />}
             {view === 'assos' && <AssosView />}
             {view === 'profile' && <ProfileView />}
-            {view === 'sync' && <SyncView />}
-            {view === 'settings' && <SettingsView />}
+            {view === 'sync' && <SyncView isMobileMode={isMobileMode} />}
+            {view === 'settings' && <SettingsView isMobileMode={isMobileMode} />}
             {view === 'admin' && <AdminView />}
-            {view === 'dev' && <DevView />}
+            {view === 'dev' && <DevView isMobileMode={isMobileMode} isPcDevFrame={isPcDevFrame} />}
           </main>
         </div>
 

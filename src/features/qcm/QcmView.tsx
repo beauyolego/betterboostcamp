@@ -10,6 +10,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Sparkles,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import { useAppStore } from '@/store/useAppStore';
 import { MathText } from '@/components/MathText';
 import { buildStrict15Prompt, isEligibleForTdShare, parseBbqcmText } from '@/lib/schemas';
 import { computeFsrsPlans } from '@/lib/fsrs';
+import { generateStrict15Qcm, hasConfiguredApiKey, runAiMicroPrompt } from '@/lib/aiClient';
 import type { QcmPack } from '@/lib/types';
 
 interface QcmViewProps {
@@ -40,9 +42,11 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
   const toggleQcmPdf = useAppStore((s) => s.toggleQcmPdf);
   const pulseQcmCitation = useAppStore((s) => s.pulseQcmCitation);
   const setQcmMicroPrompt = useAppStore((s) => s.setQcmMicroPrompt);
+  const cacheQuestionMicroPrompt = useAppStore((s) => s.cacheQuestionMicroPrompt);
   const toggleQuestionReview = useAppStore((s) => s.toggleQuestionReview);
   const reportQcmQuestion = useAppStore((s) => s.reportQcmQuestion);
   const addQcmPack = useAppStore((s) => s.addQcmPack);
+  const deleteQcmPack = useAppStore((s) => s.deleteQcmPack);
   const mergePacks = useAppStore((s) => s.mergePacks);
   const sharePackToTd = useAppStore((s) => s.sharePackToTd);
   const openPdfReader = useAppStore((s) => s.openPdfReader);
@@ -50,18 +54,21 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
   const showToast = useAppStore((s) => s.showToast);
 
   const [tab, setTab] = useState<'packs' | 'generate' | 'import'>('packs');
+  const effectiveTab = isMobileMode ? 'packs' : tab;
   const [filterSubj, setFilterSubj] = useState<string>('all');
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergeIds, setMergeIds] = useState<string[]>([]);
   const [mergeTitle, setMergeTitle] = useState('');
 
-  // Generator state (8 + 7 = 15)
-  const [genFileId, setGenFileId] = useState(files[0]?.id ?? 'f1');
+  // Generator state (real 8 + 7 = 15 API call)
+  const [genFileId, setGenFileId] = useState(files[0]?.id ?? '');
   const [genProfile, setGenProfile] = useState<'sciences' | 'code' | 'theory'>('sciences');
   const [genProgress, setGenProgress] = useState<null | string>(null);
+  const [genError, setGenError] = useState<string | null>(null);
+  const [microLoading, setMicroLoading] = useState<string | null>(null);
 
   // Importer state
-  const [impSubjId, setImpSubjId] = useState(subjects[0]?.id ?? 'ml');
+  const [impSubjId, setImpSubjId] = useState(subjects[0]?.id ?? 'general');
   const [impText, setImpText] = useState('');
   const [impError, setImpError] = useState<string | null>(null);
 
@@ -320,9 +327,28 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
                       key={key}
                       type="button"
                       className={`ai-chip ${activeMicro === key ? 'active' : ''}`}
-                      onClick={() => setQcmMicroPrompt(activeQuestion.id, key)}
+                      onClick={() => {
+                        setQcmMicroPrompt(activeQuestion.id, key);
+                        if (!activeQuestion.microPrompts?.[key] && hasConfiguredApiKey(apiSettings)) {
+                          setMicroLoading(key);
+                          const ctx = pdfPage ? `${pdfPage.heading}\n${pdfPage.paragraphs.join('\n')}` : activeQuestion.highlight;
+                          void runAiMicroPrompt({
+                            question: activeQuestion,
+                            kind: key,
+                            contextText: ctx,
+                            settings: apiSettings,
+                          })
+                            .then((reply) => {
+                              cacheQuestionMicroPrompt(activePack.id, activeQuestion.id, key, reply);
+                            })
+                            .catch((e) => {
+                              showToast(e instanceof Error ? e.message : 'Micro-prompt indisponible');
+                            })
+                            .finally(() => setMicroLoading(null));
+                        }
+                      }}
                     >
-                      {label}
+                      {microLoading === key ? 'Génération…' : label}
                     </button>
                   ))}
 
@@ -349,8 +375,10 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
                   <div className="ai-reply">
                     <MathText
                       text={
-                        activeQuestion.microPrompts?.[activeMicro] ??
-                        'Micro-prompt généré à la demande (mise en cache locale) basé strictement sur le passage cité dans le PDF.'
+                        microLoading === activeMicro
+                          ? 'Génération du micro-prompt en cours via ton fournisseur IA…'
+                          : activeQuestion.microPrompts?.[activeMicro] ||
+                            'Configure une clé API gratuite dans Paramètres sur PC pour générer cet approfondissement à la demande.'
                       }
                     />
                   </div>
@@ -484,44 +512,42 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
   // QCM LIBRARY, GENERATOR (8+7=15) & IMPORTER (.bbqcm + 1-click Chatbot Bridge)
   // =========================================================================
   const filteredPacks = filterSubj === 'all' ? packs : packs.filter((p) => p.subjectId === filterSubj);
-  const impSubjName = subjects.find((s) => s.id === impSubjId)?.name ?? 'Apprentissage automatique';
+  const impSubjName = subjects.find((s) => s.id === impSubjId)?.name ?? 'Matière ECE';
   const strictPrompt = buildStrict15Prompt(impSubjName, genProfile);
+  const pdfFiles = useMemo(() => files.filter((f) => f.contentPages.length > 0), [files]);
+  const selectedGenFile = pdfFiles.find((f) => f.id === genFileId) ?? pdfFiles[0] ?? null;
+  const apiReady = hasConfiguredApiKey(apiSettings);
 
-  const runDemoGenerate15 = () => {
-    const targetFile = files.find((f) => f.id === genFileId) ?? files[0];
-    setGenProgress('Lot 1/2 : génération des questions 1 à 8…');
-    setTimeout(() => {
-      setGenProgress('Lot 2/2 : génération des questions 9 à 15 + vérification locale des citations…');
-      setTimeout(() => {
-        const basePage = targetFile.contentPages[0];
-        const newPack: QcmPack = {
-          id: `p-gen-${Date.now()}`,
-          title: `Lot 15 QCM — ${targetFile.title.replace(/\.[^.]+$/, '')}`,
-          subjectId: targetFile.subjectId,
-          source: 'generated',
-          mastery: 0,
-          fileId: targetFile.id,
-          questions: Array.from({ length: 15 }, (_, idx) => ({
-            id: `gq-${Date.now()}-${idx}`,
-            q: `[Q${idx + 1}/15 · ${genProfile}] D’après « ${basePage?.heading ?? targetFile.title} », quel énoncé est exact ?`,
-            choices: [
-              basePage?.highlight ?? 'Le concept principal énoncé dans le cours',
-              'Une hypothèse absente du cours source',
-              'Un cas dégénéré non applicable ici',
-              'Une simplification contredite page suivante',
-            ],
-            answer: 0,
-            explanation: `Ancré directement dans ${targetFile.title} (p. ${basePage?.page ?? 1}) via pipeline 8 + 7 = 15.`,
-            page: basePage?.page ?? 1,
-            highlight: basePage?.highlight ?? basePage?.paragraphs[0] ?? 'Passage du cours',
-            fileId: targetFile.id,
-          })),
-        };
-        addQcmPack(newPack);
-        setGenProgress(null);
-        setTab('packs');
-      }, 650);
-    }, 550);
+  const runRealGenerate15 = async () => {
+    if (!selectedGenFile) {
+      setGenError('Importe d’abord un support PDF lisible dans l’onglet Cours.');
+      return;
+    }
+    if (!apiReady) {
+      setGenError('Aucune clé API configurée. Ajoute une clé gratuite (Gemini, Groq ou GitHub Models) dans Paramètres.');
+      return;
+    }
+    setGenError(null);
+    setGenProgress('Préparation de l’extraction [PAGE N]…');
+    try {
+      const subjName = subjects.find((s) => s.id === selectedGenFile.subjectId)?.name ?? 'Cours ECE';
+      const result = await generateStrict15Qcm({
+        file: selectedGenFile,
+        subjectName: subjName,
+        profile: genProfile,
+        settings: apiSettings,
+        onProgress: setGenProgress,
+      });
+      addQcmPack(result.pack);
+      showToast(
+        `${result.pack.questions.length} QCM générés · ${result.verifiedCount} citations vérifiées${result.failedOver ? ' (bascule clé secours)' : ''}`
+      );
+      setGenProgress(null);
+      setTab('packs');
+    } catch (e) {
+      setGenProgress(null);
+      setGenError(e instanceof Error ? e.message : 'Erreur lors de la génération API.');
+    }
   };
 
   const handleImportParse = () => {
@@ -564,45 +590,57 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
       <header className="page-head">
         <div className="page-head-left">
           <h1 className="page-h1">QCM</h1>
-          <div className="seg">
-            <button type="button" className={tab === 'packs' ? 'active' : ''} onClick={() => setTab('packs')}>
-              Mes packs
-            </button>
-            <button type="button" className={tab === 'generate' ? 'active' : ''} onClick={() => setTab('generate')}>
-              Créer par API
-            </button>
-            <button type="button" className={tab === 'import' ? 'active' : ''} onClick={() => setTab('import')}>
-              Importer (.bbqcm)
-            </button>
-            <button
-              type="button"
-              className="soon-tab"
-              onClick={() => showToast('Bibliothèque de promo : canal officiel réservé aux devs (bientôt)')}
-            >
-              Bibliothèque promo · Bientôt
-            </button>
-          </div>
+          {isMobileMode ? (
+            <span className="muted" style={{ fontSize: 12.5 }}>
+              Révise tes packs déjà importés ou générés sur PC
+            </span>
+          ) : (
+            <div className="seg">
+              <button type="button" className={effectiveTab === 'packs' ? 'active' : ''} onClick={() => setTab('packs')}>
+                Mes packs
+              </button>
+              <button type="button" className={effectiveTab === 'generate' ? 'active' : ''} onClick={() => setTab('generate')}>
+                Créer par API
+              </button>
+              <button type="button" className={effectiveTab === 'import' ? 'active' : ''} onClick={() => setTab('import')}>
+                Importer (.bbqcm)
+              </button>
+              <button
+                type="button"
+                className="soon-tab"
+                onClick={() => showToast('Bibliothèque de promo : canal officiel réservé aux devs (bientôt)')}
+              >
+                Bibliothèque promo · Bientôt
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="page-head-right">
-          <button type="button" className="btn" onClick={() => setMergeOpen(true)}>
-            <Layers className="ic-sm" /> Fusionner
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => startQcmSession(packs[0].id, 'train')}
-          >
-            Erreurs ({flaggedCount})
-          </button>
-          <button type="button" className="btn btn-brand" onClick={() => setTab('generate')}>
-            + Lot de 15
-          </button>
+          {!isMobileMode && (
+            <button type="button" className="btn" disabled={packs.length < 2} onClick={() => setMergeOpen(true)}>
+              <Layers className="ic-sm" /> Fusionner
+            </button>
+          )}
+          {packs.length > 0 && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => startQcmSession(packs[0].id, 'train')}
+            >
+              Erreurs ({flaggedCount})
+            </button>
+          )}
+          {!isMobileMode && (
+            <button type="button" className="btn btn-brand" onClick={() => setTab('generate')}>
+              + Lot de 15
+            </button>
+          )}
         </div>
       </header>
 
       {/* FSRS Auto Exam Revision Plan Strip */}
-      {fsrsPlans.length > 0 && tab === 'packs' && (
+      {fsrsPlans.length > 0 && effectiveTab === 'packs' && (
         <div
           style={{
             display: 'grid',
@@ -653,124 +691,159 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
         </div>
       )}
 
-      {tab === 'packs' && (
+      {effectiveTab === 'packs' && (
         <>
-          <div className="toolbar-grp" style={{ marginBottom: 20 }}>
-            <button
-              type="button"
-              className={`btn btn-sm ${filterSubj === 'all' ? 'btn-brand' : ''}`}
-              onClick={() => setFilterSubj('all')}
-            >
-              Toutes ({packs.length})
-            </button>
-            {subjects.map((s) => (
+          {subjects.length > 0 && (
+            <div className="toolbar-grp" style={{ marginBottom: 20 }}>
               <button
-                key={s.id}
                 type="button"
-                className={`btn btn-sm ${filterSubj === s.id ? 'btn-brand' : ''}`}
-                onClick={() => setFilterSubj(s.id)}
+                className={`btn btn-sm ${filterSubj === 'all' ? 'btn-brand' : ''}`}
+                onClick={() => setFilterSubj('all')}
               >
-                {s.name}
+                Toutes ({packs.length})
               </button>
-            ))}
-          </div>
+              {subjects.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`btn btn-sm ${filterSubj === s.id ? 'btn-brand' : ''}`}
+                  onClick={() => setFilterSubj(s.id)}
+                >
+                  {s.name}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="sec-head">
             <h2 className="sec-h2">Packs de révision</h2>
             <span className="mono dim" style={{ fontSize: 12 }}>
-              {totalQuestions} questions · Partage TD : paliers 50 / 100 / 250 / 1 000
+              {totalQuestions} questions
             </span>
           </div>
 
-          {filteredPacks.map((pack) => {
-            const subj = subjects.find((s) => s.id === pack.subjectId);
-            const eligible = isEligibleForTdShare(pack.questions.length);
-            return (
-              <div key={pack.id} className="qcm-pack-row">
-                <div style={{ minWidth: 0 }}>
-                  <div className="row-title">{pack.title}</div>
-                  <div className="row-sub">
-                    <span className="sdot" style={{ ['--dot' as string]: subj?.dot }} />
-                    <span>{subj?.name}</span>
-                    <span>·</span>
-                    <span className="mono">{pack.questions.length} q.</span>
-                    <span>·</span>
-                    <span>
-                      {pack.source === 'generated'
-                        ? 'Généré'
-                        : pack.source === 'merged'
-                          ? 'Fusionné'
-                          : 'Importé'}
-                    </span>
-                    {pack.fileId && (
+          {filteredPacks.length === 0 ? (
+            <div className="panel panel-pad" style={{ maxWidth: 640, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontWeight: 600 }}>Aucun pack QCM enregistré</div>
+              <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6 }}>
+                {isMobileMode
+                  ? 'Génère ou importe tes packs .bbqcm depuis ton PC : ils seront immédiatement jouables ici sur téléphone.'
+                  : 'Importe un pack JSON (.bbqcm) depuis ChatGPT / Gemini / Claude ou génère un lot de 15 questions directement à partir de tes PDF avec ta clé API.'}
+              </p>
+              {!isMobileMode && (
+                <div className="toolbar-grp">
+                  <button type="button" className="btn btn-brand btn-sm" onClick={() => setTab('import')}>
+                    Importer (.bbqcm)
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => setTab('generate')}>
+                    Créer par API
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            filteredPacks.map((pack) => {
+              const subj = subjects.find((s) => s.id === pack.subjectId);
+              const eligible = isEligibleForTdShare(pack.questions.length);
+              return (
+                <div key={pack.id} className="qcm-pack-row">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="row-title">{pack.title}</div>
+                    <div className="row-sub">
+                      <span className="sdot" style={{ ['--dot' as string]: subj?.dot ?? 'var(--brand)' }} />
+                      <span>{subj?.name ?? 'Général'}</span>
+                      <span>·</span>
+                      <span className="mono">{pack.questions.length} q.</span>
+                      <span>·</span>
+                      <span>
+                        {pack.source === 'generated'
+                          ? 'Généré'
+                          : pack.source === 'merged'
+                            ? 'Fusionné'
+                            : 'Importé'}
+                      </span>
+                      {pack.fileId && (
+                        <>
+                          <span>·</span>
+                          <button
+                            type="button"
+                            className="sec-link"
+                            style={{ color: 'var(--brand)' }}
+                            onClick={() => openPdfReader(pack.fileId!, 1)}
+                          >
+                            Ouvrir le PDF
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 5 }}>
+                      <span className="dim">Maîtrise</span>
+                      <span className="mono">{pack.mastery}%</span>
+                    </div>
+                    <div className="bar">
+                      <i style={{ width: `${pack.mastery}%` }} />
+                    </div>
+                  </div>
+
+                  <div className="toolbar-grp">
+                    <button
+                      type="button"
+                      className="btn btn-brand btn-sm"
+                      onClick={() => startQcmSession(pack.id, 'train')}
+                    >
+                      Entraînement
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => startQcmSession(pack.id, 'flashcards')}
+                    >
+                      Flashcards
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => startQcmSession(pack.id, 'exam')}
+                    >
+                      Examen /20
+                    </button>
+                    {!isMobileMode && (
                       <>
-                        <span>·</span>
                         <button
                           type="button"
-                          className="sec-link"
-                          style={{ color: 'var(--brand)' }}
-                          onClick={() => openPdfReader(pack.fileId!, 1)}
+                          className="btn btn-ghost btn-sm"
+                          disabled={!eligible}
+                          title={
+                            eligible
+                              ? 'Partager ce pack complet dans le Canal TD'
+                              : 'Palier minimum de 50 questions requis (utiliser Fusionner)'
+                          }
+                          onClick={() => sharePackToTd(pack.id)}
                         >
-                          Ouvrir le PDF
+                          {pack.sharedToTd ? 'Partagé TD ✓' : eligible ? 'Partager TD' : 'Palier 50+'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-circle sm"
+                          onClick={() => deleteQcmPack(pack.id)}
+                          aria-label={`Supprimer ${pack.title}`}
+                        >
+                          <Trash2 size={13} />
                         </button>
                       </>
                     )}
                   </div>
                 </div>
-
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 5 }}>
-                    <span className="dim">Maîtrise</span>
-                    <span className="mono">{pack.mastery}%</span>
-                  </div>
-                  <div className="bar">
-                    <i style={{ width: `${pack.mastery}%` }} />
-                  </div>
-                </div>
-
-                <div className="toolbar-grp">
-                  <button
-                    type="button"
-                    className="btn btn-brand btn-sm"
-                    onClick={() => startQcmSession(pack.id, 'train')}
-                  >
-                    Entraînement
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => startQcmSession(pack.id, 'flashcards')}
-                  >
-                    Flashcards
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => startQcmSession(pack.id, 'exam')}
-                  >
-                    Examen /20
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    disabled={!eligible}
-                    title={
-                      eligible
-                        ? 'Partager ce pack complet dans le Canal TD'
-                        : 'Palier minimum de 50 questions requis (utiliser Fusionner)'
-                    }
-                    onClick={() => sharePackToTd(pack.id)}
-                  >
-                    {pack.sharedToTd ? 'Partagé TD ✓' : eligible ? 'Partager TD' : 'Palier 50+'}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </>
       )}
 
-      {tab === 'generate' && (
+      {effectiveTab === 'generate' && (
         <div className="equal-col">
           <div className="panel">
             <div className="panel-head">
@@ -780,11 +853,25 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
             <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div className="field">
                 <label htmlFor="gen-file">Support de cours PDF source</label>
-                <select id="gen-file" className="select" value={genFileId} onChange={(e) => setGenFileId(e.target.value)}>
-                  {files.map((f) => (
-                    <option key={f.id} value={f.id}>{f.title} ({f.pages} p.)</option>
-                  ))}
-                </select>
+                {pdfFiles.length === 0 ? (
+                  <div className="dim" style={{ fontSize: 13 }}>
+                    Aucun PDF importé pour l’instant.{' '}
+                    <button type="button" className="sec-link" style={{ color: 'var(--brand)' }} onClick={() => setView('courses')}>
+                      Importer un PDF dans Cours →
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    id="gen-file"
+                    className="select"
+                    value={selectedGenFile?.id ?? ''}
+                    onChange={(e) => setGenFileId(e.target.value)}
+                  >
+                    {pdfFiles.map((f) => (
+                      <option key={f.id} value={f.id}>{f.title} ({f.pages} p.)</option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="field">
@@ -803,19 +890,26 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
               </div>
 
               <div style={{ fontSize: 12.5, color: 'var(--text-2)', padding: '12px 14px', borderRadius: 12, background: 'var(--recessed)' }}>
-                <strong>Pipeline anti-troncature :</strong> 2 sous-appels chaînés <span className="mono">8 + 7 = 15 QCM</span> +
-                vérification locale que chaque citation existe dans la page PDF + mode multimodal Gemini ({flags.geminiMultimodal ? 'actif' : 'inactif'}).
+                <strong>Pipeline anti-troncature :</strong> 2 sous-appels réels chaînés <span className="mono">8 + 7 = 15 QCM</span> +
+                vérification locale que chaque citation existe dans la page PDF + bascule auto clé de secours (<span className="mono">HTTP 429</span>) + mode multimodal Gemini ({flags.geminiMultimodal ? 'actif' : 'inactif'}).
               </div>
+
+              {genError && <div className="status-txt is-err"><i />{genError}</div>}
 
               {genProgress ? (
                 <div className="status-txt is-brand"><i />{genProgress}</div>
               ) : (
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <button type="button" className="btn btn-brand" onClick={runDemoGenerate15}>
-                    <Sparkles className="ic-sm" /> Générer 15 QCM (démo)
+                  <button
+                    type="button"
+                    className="btn btn-brand"
+                    disabled={!selectedGenFile || !apiReady}
+                    onClick={() => void runRealGenerate15()}
+                  >
+                    <Sparkles className="ic-sm" /> Générer 15 QCM (API)
                   </button>
                   <button type="button" className="btn" onClick={() => setView('settings')}>
-                    Configurer ma clé gratuite
+                    {apiReady ? 'Gérer ma clé API' : 'Configurer ma clé gratuite'}
                   </button>
                 </div>
               )}
@@ -836,7 +930,7 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
         </div>
       )}
 
-      {tab === 'import' && (
+      {effectiveTab === 'import' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
           <div
             style={{
@@ -887,6 +981,7 @@ export function QcmView({ isMobileMode = false }: QcmViewProps) {
               <div className="field">
                 <label htmlFor="imp-subj">Matière cible</label>
                 <select id="imp-subj" className="select" value={impSubjId} onChange={(e) => setImpSubjId(e.target.value)}>
+                  <option value="general">Général</option>
                   {subjects.map((s) => (
                     <option key={s.id} value={s.id}>{s.name}</option>
                   ))}

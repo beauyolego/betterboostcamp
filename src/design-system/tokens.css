@@ -926,28 +926,50 @@ body.sb-collapsed .sb-user-meta { display: none; }
 }
 
 /* Force identical mobile responsive layout inside .app.is-mobile-mode (including Dev 390px PC frame) */
+.home-sync-card {
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--line);
+  margin-bottom: 24px;
+}
+
 .app.is-mobile-mode {
   grid-template-columns: minmax(0, 1fr);
-  min-height: 100%;
-  height: 100%;
+  min-height: 100dvh;
+  height: 100dvh;
   position: relative;
   overflow: hidden;
 }
-.app.is-mobile-mode .main-col {
+.dev-phone-frame .app.is-mobile-mode {
   min-height: 100%;
   height: 100%;
+}
+.app.is-mobile-mode .main-col {
+  min-height: 0;
+  height: 100%;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.app.is-mobile-mode .mail-page,
+.app.is-mobile-mode .canvas-session,
+.app.is-mobile-mode .canvas-left {
+  min-height: auto;
 }
 .app.is-mobile-mode .sidebar {
   position: fixed;
   left: 0;
   top: 0;
   bottom: 0;
+  height: 100dvh;
   width: min(296px, 84vw);
   transform: translateX(-100%);
   transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
   box-shadow: var(--pop-shadow);
   z-index: 35;
+}
+.app.is-mobile-mode .sb-foot {
+  padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px));
 }
 .app.is-mobile-mode .sidebar.open { transform: translateX(0); }
 .app.is-mobile-mode .mob-bar {
@@ -962,7 +984,80 @@ body.sb-collapsed .sb-user-meta { display: none; }
 .app.is-mobile-mode .page-wrap,
 .app.is-mobile-mode .mail-top,
 .app.is-mobile-mode .mail-reader {
-  padding: 20px 16px 40px;
+  padding: 18px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Immersive Mobile Day-by-Day Calendar (v2.11) */
+.mob-cal-immersive {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px calc(20px + env(safe-area-inset-bottom, 0px));
+  gap: 14px;
+}
+.mob-cal-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mob-day-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.mob-day-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: 12px;
+  background: var(--recessed);
+  color: var(--text-2);
+  transition: background var(--t), color var(--t), box-shadow var(--t);
+}
+.mob-day-pill .dow { font-size: 11px; }
+.mob-day-pill .dom { font-family: var(--font-mono); font-size: 14px; font-weight: 600; }
+.mob-day-pill.today { box-shadow: inset 0 0 0 1px var(--brand-ring); color: var(--brand); }
+.mob-day-pill.active { background: var(--brand); color: var(--brand-ink); box-shadow: none; }
+.mob-day-list { display: flex; flex-direction: column; gap: 10px; }
+.mob-day-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.mob-day-card.selected { box-shadow: inset 0 0 0 1.5px var(--brand); }
+.mob-day-card.cancelled { opacity: 0.48; }
+.mob-day-time {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  font-weight: 600;
+  width: 48px;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+/* Immersive Mobile Full-Screen Canal TD (v2.11) */
+.mob-td-immersive {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 54px);
+}
+.dev-phone-frame .mob-td-immersive {
+  height: calc(100% - 54px);
+}
+.mob-td-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line-soft);
 }
 .app.is-mobile-mode .page-head { margin-bottom: 20px; gap: 12px; }
 .app.is-mobile-mode .page-h1 { font-size: 22px; }
