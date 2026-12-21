@@ -47,6 +47,9 @@ function parseHashRoute(): PublicRoute {
   if (h === 'app') return 'app';
   if (h === 'confidentialite' || h === 'privacy') return 'privacy';
   if (h === 'soutien' || h === 'support') return 'support';
+  if (typeof window !== 'undefined' && window.location.protocol === 'chrome-extension:') {
+    return 'app';
+  }
   return 'landing';
 }
 

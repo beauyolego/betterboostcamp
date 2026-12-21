@@ -11,6 +11,7 @@ npm install
 npm run dev        # Serveur local avec HMR
 npm test           # Tests unitaires Vitest
 npm run build:web  # Build statique prêt pour GitHub Pages (dist-web/)
+npm run build:ext  # Build Extension Chrome MV3 non empaquetée (dist-ext/)
 ```
 
 ## Architecture (`src/`)

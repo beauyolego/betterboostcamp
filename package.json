@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:web": "tsc --noEmit && vite build --outDir dist-web",
+    "build:ext": "node scripts/build-ext.mjs",
     "preview": "vite preview --outDir dist-web --port 4173 --strictPort",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
