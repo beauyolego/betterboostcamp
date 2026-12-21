@@ -29,6 +29,7 @@ import {
   parseSizeLabelToMb,
 } from '@/lib/mobileTransfer';
 import { hasConfiguredApiKey, rearrangeWorkspaceWithAi, testApiConnection } from '@/lib/aiClient';
+import { isSupabaseConfigured } from '@/lib/supabaseClient';
 
 interface SettingsViewProps {
   isMobileMode?: boolean;
@@ -928,7 +929,7 @@ export function SettingsView({ isMobileMode = false }: SettingsViewProps) {
         </div>
       )}
 
-      {/* Pied de page discret (5 clics PC = déverrouillage Console Dev locale avant Supabase Lot 2) */}
+      {/* Pied de page discret (5 clics PC = déverrouillage Console Dev locale UNIQUEMENT avant activation Supabase) */}
       {!isMobileMode && (
         <div style={{ marginTop: 28, display: 'flex', justifyContent: 'flex-end' }}>
           <button
@@ -936,7 +937,7 @@ export function SettingsView({ isMobileMode = false }: SettingsViewProps) {
             className="mono dim"
             style={{ fontSize: 11.5 }}
             onClick={() => {
-              if (profile.role === 'dev') return;
+              if (isSupabaseConfigured || profile.role === 'dev') return;
               const next = versionClicks + 1;
               setVersionClicks(next);
               if (next >= 5) {

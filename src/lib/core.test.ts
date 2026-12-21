@@ -3,6 +3,9 @@ import { computeRequiredGradeForTarget, computeSemesterAverage, computeSubjectAv
 import { buildCorrectedIcs, convertIcsToScheduleEvents, getCurrentAcademicYear, parseIcsText } from './ics';
 import { parseBulletinText } from './bulletin';
 import { AiRearrangePlanSchema, cleanSubjectNameDeterministically, verifyHighlightInFile } from './aiClient';
+import { isSupabaseConfigured, isValidEceEmail } from './supabaseClient';
+import { detectDefaultDeviceName } from './passkeyClient';
+import { probeOneDriveAccess } from './oneDriveClient';
 import { buildStrict15Prompt, isEligibleForTdShare, parseBbqcmText } from './schemas';
 import { createChainedSignature, deriveNameFromEmail, GENESIS_HASH, verifyLedgerIntegrity } from './petition';
 import { searchWorkspace } from './search';
@@ -262,5 +265,22 @@ Moyenne générale 15,20
     expect(getCurrentAcademicYear(new Date(2026, 9, 10))).toBe('2026-2027'); // Oct 2026
     expect(getCurrentAcademicYear(new Date(2027, 2, 15))).toBe('2026-2027'); // Mar 2027
     expect(getCurrentAcademicYear(new Date(2027, 8, 5))).toBe('2027-2028');  // Sept 2027
+  });
+});
+
+describe('Lot 2 cloud auth guards, Passkeys & OneDrive Graph helpers', () => {
+  it('enforces @edu.ece.fr / @ece.fr email domain validation and safe unconfigured fallback', () => {
+    expect(isValidEceEmail('camille.durand@edu.ece.fr')).toBe(true);
+    expect(isValidEceEmail('prof.test@ece.fr')).toBe(true);
+    expect(isValidEceEmail('random@gmail.com')).toBe(false);
+    expect(isValidEceEmail('fake@edu.ece.fr.evil.com')).toBe(false);
+    expect(typeof isSupabaseConfigured).toBe('boolean');
+    expect(detectDefaultDeviceName().length).toBeGreaterThan(2);
+  });
+
+  it('gracefully rejects OneDrive Graph probe when no Azure provider token is present', async () => {
+    const res = await probeOneDriveAccess('');
+    expect(res.ok).toBe(false);
+    expect(res.error).toBeTruthy();
   });
 });

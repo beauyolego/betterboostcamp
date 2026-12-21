@@ -1,32 +1,114 @@
 import { useState } from 'react';
-import { ExternalLink, Fingerprint, ShieldCheck } from 'lucide-react';
+import { ExternalLink, Fingerprint, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import logoPng from '@/assets/logo-betterboostcamp.png';
 import { useAppStore } from '@/store/useAppStore';
 import { deriveNameFromEmail } from '@/lib/petition';
+import {
+  isSupabaseConfigured,
+  isValidEceEmail,
+  sendEceEmailOtp,
+  signInWithMicrosoftEntraId,
+  verifyEceEmailOtp,
+} from '@/lib/supabaseClient';
+import { authenticateWithPasskey, isPasskeySupported } from '@/lib/passkeyClient';
 
 export function OnboardingModal() {
   const open = useAppStore((s) => s.onboardingOpen);
   const setOpen = useAppStore((s) => s.setOnboardingOpen);
   const profile = useAppStore((s) => s.profile);
   const completeOnboarding = useAppStore((s) => s.completeOnboarding);
+  const showToast = useAppStore((s) => s.showToast);
 
   const [email, setEmail] = useState(profile.email || '');
   const [pseudo, setPseudo] = useState(profile.pseudo || '');
   const [authMethod, setAuthMethod] = useState<'microsoft' | 'otp'>('microsoft');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
 
   const trimmedEmail = email.trim().toLowerCase();
   const derived = trimmedEmail.includes('@') ? deriveNameFromEmail(trimmedEmail) : null;
+  const passkeyAvailable = isPasskeySupported();
 
-  const submit = () => {
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setError('Entre ton adresse e-mail étudiante (ex. prenom.nom@edu.ece.fr).');
+  const handleMicrosoftOAuth = async () => {
+    setError(null);
+    if (!isSupabaseConfigured) {
+      if (!trimmedEmail || !trimmedEmail.includes('@')) {
+        setError('Entre ton adresse @edu.ece.fr ci-dessous pour démarrer en local (en attendant la config Supabase).');
+        return;
+      }
+      completeOnboarding(trimmedEmail, pseudo, 'microsoft');
       return;
     }
+    setBusy(true);
+    try {
+      const { error: err } = await signInWithMicrosoftEntraId(false);
+      if (err) setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendOtp = async () => {
     setError(null);
-    completeOnboarding(trimmedEmail, pseudo, authMethod);
+    if (!isValidEceEmail(trimmedEmail)) {
+      setError('Utilise ton adresse étudiante @edu.ece.fr (ou @ece.fr).');
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      completeOnboarding(trimmedEmail, pseudo, 'otp');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error: err } = await sendEceEmailOtp(trimmedEmail);
+      if (err) {
+        setError(err);
+      } else {
+        setOtpSent(true);
+        showToast(`Code à 6 chiffres envoyé sur ${trimmedEmail}`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    setError(null);
+    if (otpCode.trim().length < 6) {
+      setError('Entre le code à 6 chiffres reçu par mail.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error: err } = await verifyEceEmailOtp(trimmedEmail, otpCode);
+      if (err) setError(err);
+      else {
+        showToast('Compte @edu.ece.fr vérifié');
+        setOpen(false);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasskeyLogin = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await authenticateWithPasskey(trimmedEmail);
+      if (!res.ok) {
+        setError(res.error);
+      } else {
+        showToast(`Connecté par Face ID / Touch ID (${res.email})`);
+        setOpen(false);
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -39,16 +121,33 @@ export function OnboardingModal() {
               Better<span>Boostcamp</span>
             </div>
           </div>
-          <span className="mono dim" style={{ fontSize: 11.5 }}>Connexion ECE</span>
+          <span className={`status-txt ${isSupabaseConfigured ? 'is-brand' : ''}`} style={{ fontSize: 11.5 }}>
+            <i />{isSupabaseConfigured ? 'Serveur Paris · Sécurisé' : 'Mode local (pré-config)'}
+          </span>
         </div>
 
         <h1 className="onb-h1">Connexion Omnes Education & Microsoft</h1>
         <p className="muted" style={{ margin: '0 0 22px', fontSize: 13.5, lineHeight: 1.55 }}>
-          Chaque espace est personnel et vierge au départ. Aux ouvertures suivantes, tu arrives directement sur Accueil.
+          Chaque espace est personnel et vierge au départ. Aux ouvertures suivantes, connecte-toi en 1 clic avec{' '}
+          <strong style={{ color: 'var(--text)' }}>Face ID / Touch ID</strong>.
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {/* Microsoft Entra ID + Plan B OTP */}
+          {/* Quick Passkey Biometric Login (Face ID / Touch ID / Windows Hello) */}
+          {passkeyAvailable && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              style={{ width: '100%', height: 42, justifyContent: 'center' }}
+              onClick={() => void handlePasskeyLogin()}
+            >
+              <Fingerprint className="ic" style={{ color: 'var(--brand)' }} />
+              Connexion rapide Face ID / Touch ID (Passkey)
+            </button>
+          )}
+
+          {/* Primary Microsoft Entra ID + Plan B OTP */}
           <div
             style={{
               padding: 14,
@@ -66,14 +165,21 @@ export function OnboardingModal() {
                 <button
                   type="button"
                   className={authMethod === 'microsoft' ? 'active' : ''}
-                  onClick={() => setAuthMethod('microsoft')}
+                  onClick={() => {
+                    setAuthMethod('microsoft');
+                    setOtpSent(false);
+                    setError(null);
+                  }}
                 >
                   Microsoft Connect
                 </button>
                 <button
                   type="button"
                   className={authMethod === 'otp' ? 'active' : ''}
-                  onClick={() => setAuthMethod('otp')}
+                  onClick={() => {
+                    setAuthMethod('otp');
+                    setError(null);
+                  }}
                 >
                   Code OTP (Plan B)
                 </button>
@@ -81,8 +187,8 @@ export function OnboardingModal() {
             </div>
             <div className="dim" style={{ fontSize: 12, lineHeight: 1.5 }}>
               {authMethod === 'microsoft'
-                ? 'Connexion Microsoft 365 ECE (@edu.ece.fr). Zéro mot de passe stocké dans BetterBoostcamp. Relié à Entra ID + Passkey Face ID / Touch ID en Lot 2.'
-                : 'Plan B automatique si la DSI bloque Entra ID : code à 6 chiffres envoyé sur ta boîte @edu.ece.fr.'}
+                ? 'Authentification OAuth 2.0 officielle Microsoft Entra ID (@edu.ece.fr). Zéro mot de passe stocké.'
+                : 'Plan B sans validation DSI : un code à 6 chiffres est envoyé directement sur ta boîte @edu.ece.fr.'}
             </div>
           </div>
 
@@ -98,9 +204,6 @@ export function OnboardingModal() {
                 if (error) setError(null);
               }}
               placeholder="prenom.nom@edu.ece.fr"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') submit();
-              }}
             />
             {derived && (
               <span className="dim" style={{ fontSize: 12 }}>
@@ -109,16 +212,34 @@ export function OnboardingModal() {
             )}
           </div>
 
-          <div className="field">
-            <label htmlFor="onb-pseudo">Pseudo Projets (optionnel, distinct du Canal TD)</label>
-            <input
-              id="onb-pseudo"
-              className="input mono"
-              value={pseudo}
-              onChange={(e) => setPseudo(e.target.value)}
-              placeholder="ex. paul_ece"
-            />
-          </div>
+          {authMethod === 'otp' && otpSent && (
+            <div className="field">
+              <label htmlFor="onb-otp">Code à 6 chiffres reçu sur {trimmedEmail}</label>
+              <input
+                id="onb-otp"
+                className="input mono"
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleVerifyOtp();
+                }}
+              />
+            </div>
+          )}
+
+          {!isSupabaseConfigured && (
+            <div className="field">
+              <label htmlFor="onb-pseudo">Pseudo Projets (optionnel)</label>
+              <input
+                id="onb-pseudo"
+                className="input mono"
+                value={pseudo}
+                onChange={(e) => setPseudo(e.target.value)}
+                placeholder="ex. paul_ece"
+              />
+            </div>
+          )}
 
           <div
             style={{
@@ -139,7 +260,7 @@ export function OnboardingModal() {
                 Session Omnes Education (Boostcamp)
               </div>
               <div className="dim" style={{ fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
-                Connecte-toi sur Boostcamp dans Chrome sur PC : l’extension synchronisera tes cours et vérifiera ton TD sans jamais demander ton mot de passe.
+                Connecte-toi sur Boostcamp dans Chrome sur PC : l’extension importera tes cours dans le site sans jamais demander ton mot de passe.
               </div>
             </div>
             <a
@@ -152,24 +273,47 @@ export function OnboardingModal() {
             </a>
           </div>
 
-          <div className="dim" style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 7 }}>
-            <Fingerprint className="ic-sm" style={{ color: 'var(--brand)', flexShrink: 0 }} />
-            <span>Clé d’accès rapide Face ID / Touch ID (WebAuthn) activable dès le déploiement du serveur Auth (Lot 2).</span>
-          </div>
-
           {error && <div style={{ fontSize: 12.5, color: 'var(--err)' }}>{error}</div>}
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 6, gap: 10, flexWrap: 'wrap' }}>
             {profile.onboardingDone ? (
               <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>
                 Fermer
               </button>
             ) : (
-              <span className="dim" style={{ fontSize: 12 }}>Stockage local privé</span>
+              <span className="dim" style={{ fontSize: 12 }}>RGPD UE · Paris</span>
             )}
-            <button type="button" className="btn btn-brand" onClick={submit}>
-              Continuer vers Accueil →
-            </button>
+
+            {authMethod === 'microsoft' ? (
+              <button
+                type="button"
+                className="btn btn-brand"
+                disabled={busy}
+                onClick={() => void handleMicrosoftOAuth()}
+              >
+                <KeyRound className="ic-sm" />
+                {isSupabaseConfigured ? 'Se connecter avec Microsoft →' : 'Continuer vers Accueil →'}
+              </button>
+            ) : otpSent ? (
+              <button
+                type="button"
+                className="btn btn-brand"
+                disabled={busy}
+                onClick={() => void handleVerifyOtp()}
+              >
+                Vérifier le code →
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-brand"
+                disabled={busy}
+                onClick={() => void handleSendOtp()}
+              >
+                <Mail className="ic-sm" />
+                {isSupabaseConfigured ? 'Recevoir mon code par mail' : 'Continuer vers Accueil →'}
+              </button>
+            )}
           </div>
         </div>
       </div>

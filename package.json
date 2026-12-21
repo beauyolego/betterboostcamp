@@ -16,6 +16,8 @@
   "dependencies": {
     "@fontsource/inter": "^5.1.1",
     "@fontsource/jetbrains-mono": "^5.1.1",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@supabase/supabase-js": "^2.121.0",
     "cmdk": "^1.0.4",
     "dexie": "^4.0.11",
     "katex": "^0.16.21",

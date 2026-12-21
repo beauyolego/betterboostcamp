@@ -1,10 +1,19 @@
-import { ExternalLink, Lock, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ExternalLink, Fingerprint, Lock, LogOut, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { BANNERS, LOCKED_GLYPS_ASSOS, PROMO_BADGES, RINGS } from '@/adapters/seedData';
 import { useAppStore } from '@/store/useAppStore';
+import { isSupabaseConfigured } from '@/lib/supabaseClient';
+import { isPasskeySupported } from '@/lib/passkeyClient';
 
 export function ProfileView() {
   const profile = useAppStore((s) => s.profile);
+  const cloudConnected = useAppStore((s) => s.cloudConnected);
+  const enrolledPasskeys = useAppStore((s) => s.enrolledPasskeys);
+  const devPasskeyRequired = useAppStore((s) => s.devPasskeyRequired);
   const updateProfile = useAppStore((s) => s.updateProfile);
+  const registerPasskeyOnDevice = useAppStore((s) => s.registerPasskeyOnDevice);
+  const removePasskey = useAppStore((s) => s.removePasskey);
+  const toggleDevPasskeyLock = useAppStore((s) => s.toggleDevPasskeyLock);
+  const signOutUser = useAppStore((s) => s.signOutUser);
   const showToast = useAppStore((s) => s.showToast);
 
   const banner = BANNERS.find((b) => b.id === profile.bannerId) ?? BANNERS[0];
@@ -177,6 +186,78 @@ export function ProfileView() {
               Déblocage automatique réservé aux associations où ta cotisation est payée sur Glyps (bientôt disponible).
             </span>
           </div>
+
+          {/* Sécurité, Passkeys (Face ID / Touch ID) & Déconnexion (Lot 2) */}
+          <section className="panel" style={{ marginTop: 8 }}>
+            <div className="panel-head">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                <Fingerprint className="ic-sm" style={{ color: 'var(--brand)' }} />
+                Sécurité & Connexion rapide (Face ID / Touch ID)
+              </span>
+              <span className={`status-txt ${cloudConnected ? 'is-brand' : ''}`}>
+                <i />{cloudConnected ? 'Compte cloud Paris' : isSupabaseConfigured ? 'Hors session' : 'Local'}
+              </span>
+            </div>
+            <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <p className="muted" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.55 }}>
+                Enregistre une clé d’accès matérielle (WebAuthn) sur ton Mac, iPhone ou Android pour te reconnecter en 1 clic sans mot de passe.
+              </p>
+
+              {enrolledPasskeys.length > 0 && (
+                <div>
+                  {enrolledPasskeys.map((pk) => (
+                    <div key={pk.id} className="row lined">
+                      <Fingerprint className="ic-sm" style={{ color: 'var(--brand)' }} />
+                      <div className="row-body">
+                        <div className="row-title" style={{ fontSize: 13 }}>{pk.deviceName}</div>
+                        <div className="row-sub mono">
+                          Ajoutée le {new Date(pk.createdAt).toLocaleDateString('fr-FR')}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-circle sm"
+                        onClick={() => void removePasskey(pk.id)}
+                        aria-label="Supprimer cette clé d’accès"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {profile.role === 'dev' && (
+                <div className="row lined" style={{ padding: '6px 0' }}>
+                  <div className="row-body">
+                    <div className="row-title" style={{ fontSize: 13 }}>Double verrou Touch ID sur Console Dev</div>
+                    <div className="row-sub">Exige ton empreinte biométrique avant toute action critique (rôles, Kill Switch)</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={devPasskeyRequired}
+                    className="switch"
+                    onClick={() => void toggleDevPasskeyLock()}
+                  />
+                </div>
+              )}
+
+              <div className="toolbar-grp" style={{ justifyContent: 'space-between' }}>
+                <button
+                  type="button"
+                  className="btn btn-brand btn-sm"
+                  disabled={!isPasskeySupported()}
+                  onClick={() => void registerPasskeyOnDevice()}
+                >
+                  <Fingerprint className="ic-sm" /> Activer Face ID / Touch ID
+                </button>
+                <button type="button" className="btn btn-danger btn-sm" onClick={() => void signOutUser()}>
+                  <LogOut className="ic-sm" /> Se déconnecter
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
     </div>

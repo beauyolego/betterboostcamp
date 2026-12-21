@@ -4,6 +4,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Fingerprint,
   FlaskConical,
   Lock,
   LogIn,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { buildSupportExportJson } from '@/lib/petition';
+import { isSupabaseConfigured } from '@/lib/supabaseClient';
 import type { FeatureFlags, UserRole } from '@/lib/types';
 
 export function AdminView() {
@@ -228,11 +230,15 @@ export function DevView({ isMobileMode = false, isPcDevFrame = false, onGoLandin
   const flags = useAppStore((s) => s.flags);
   const remoteSelectors = useAppStore((s) => s.remoteSelectors);
   const demoMode = useAppStore((s) => s.demoMode);
+  const cloudConnected = useAppStore((s) => s.cloudConnected);
+  const devPasskeyRequired = useAppStore((s) => s.devPasskeyRequired);
+  const devPasskeyUnlockedUntil = useAppStore((s) => s.devPasskeyUnlockedUntil);
   const simulatedRole = useAppStore((s) => s.simulatedRole);
   const simulatedOffline = useAppStore((s) => s.simulatedOffline);
   const devMobilePreview = useAppStore((s) => s.devMobilePreview);
 
   const setDemoMode = useAppStore((s) => s.setDemoMode);
+  const verifyDevTouchId = useAppStore((s) => s.verifyDevTouchId);
   const changeUserRole = useAppStore((s) => s.changeUserRole);
   const toggleFeatureFlag = useAppStore((s) => s.toggleFeatureFlag);
   const saveRemoteSelectors = useAppStore((s) => s.saveRemoteSelectors);
@@ -271,16 +277,37 @@ export function DevView({ isMobileMode = false, isPcDevFrame = false, onGoLandin
     { key: 'maintenanceMode', label: 'Kill Switch maintenance', desc: 'Coupe les écritures réseau en urgence' },
   ];
 
+  const needsTouchIdUnlock =
+    devPasskeyRequired && (!devPasskeyUnlockedUntil || devPasskeyUnlockedUntil < Date.now());
+
   return (
     <div className="page-wrap centered">
       <header className="page-head">
         <div className="page-head-left">
           <h1 className="page-h1">Console Dev</h1>
           <span className="status-txt is-brand">
-            <i />Outils de test, aperçu mobile, rôles & configuration MV3 (réservé développeurs sur PC)
+            <i />
+            {isSupabaseConfigured && cloudConnected
+              ? 'Rôle dev vérifié côté serveur (Supabase Paris · RLS + SECURITY DEFINER)'
+              : 'Mode local pré-Supabase · Configure les secrets GitHub Actions pour activer la vérif serveur'}
           </span>
         </div>
       </header>
+
+      {needsTouchIdUnlock && (
+        <div className="home-sync-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Fingerprint className="ic" style={{ color: 'var(--brand)' }} />
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Double verrou Touch ID actif</div>
+              <div className="dim" style={{ fontSize: 12 }}>Valide ton empreinte pour autoriser les actions critiques (rôles, Kill Switch).</div>
+            </div>
+          </div>
+          <button type="button" className="btn btn-brand btn-sm" onClick={() => void verifyDevTouchId()}>
+            <Fingerprint className="ic-sm" /> Déverrouiller (Touch ID)
+          </button>
+        </div>
+      )}
 
       <div className="editorial-stack">
         {/* 1. Outils de test & aperçus (Mode Démo, Mode Mobile PC, 1re connexion, Vitrine publique) */}

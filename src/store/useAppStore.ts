@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { Session } from '@supabase/supabase-js';
 import {
   buildInitialSupportSignatures,
   EMPTY_PROFILE,
@@ -27,6 +28,7 @@ import {
 import {
   clearWorkspaceSnapshot,
   deleteFileBlob,
+  loadFileBlob,
   loadWorkspaceSnapshot,
   purgePreviousAcademicYearBlobs,
   saveFileBlob,
@@ -36,6 +38,31 @@ import { createChainedSignature, deriveNameFromEmail, GENESIS_HASH } from '@/lib
 import { convertIcsToScheduleEvents, getCurrentAcademicYear, getCurrentSemesterTag, parseIcsText } from '@/lib/ics';
 import { extractPdfPages } from '@/lib/pdfEngine';
 import { cleanSubjectNameDeterministically, type AiRearrangePlan } from '@/lib/aiClient';
+import {
+  deleteCloudSupportSignature,
+  fetchAuditLogCloud,
+  fetchCloudSupportSignatures,
+  fetchGlobalConfig,
+  fetchManagedUsersCloud,
+  fetchServerProfile,
+  insertCloudSupportSignature,
+  isSupabaseConfigured,
+  pullCloudWorkspace,
+  pushCloudWorkspace,
+  saveGlobalConfig,
+  setUserRoleCloud,
+  signOutCloud,
+  supabase,
+  updateServerProfile,
+} from '@/lib/supabaseClient';
+import {
+  deleteMyPasskey,
+  listMyPasskeys,
+  registerDevicePasskey,
+  verifyDevStepUpPasskey,
+  type EnrolledPasskey,
+} from '@/lib/passkeyClient';
+import { probeOneDriveAccess, uploadFileToOneDrive } from '@/lib/oneDriveClient';
 import type { BulletinDraftRow } from '@/lib/bulletin';
 import type {
   AiRearrangeBackup,
@@ -153,6 +180,12 @@ const EMPTY_REAL_SLICE: RealWorkspaceSlice = {
 
 interface AppStore extends PersistedData {
   hydrated: boolean;
+  cloudUserId: string | null;
+  cloudConnected: boolean;
+  microsoftProviderToken: string | null;
+  enrolledPasskeys: EnrolledPasskey[];
+  devPasskeyRequired: boolean;
+  devPasskeyUnlockedUntil: number | null;
   view: AppView;
   sidebarCollapsed: boolean;
   mobileMenuOpen: boolean;
@@ -208,9 +241,15 @@ interface AppStore extends PersistedData {
   addHomework: (title: string, subjectId: string, dueLabel: string) => void;
   deleteHomework: (id: string) => void;
 
-  // Profile & Auth
+  // Profile & Auth (Lot 2 Supabase + Passkeys)
   updateProfile: (patch: Partial<UserProfile>) => void;
   completeOnboarding: (email: string, pseudo: string, authMethod: UserProfile['authMethod'], tdGroup?: string) => void;
+  syncFromSupabaseSession: (session: Session | null) => Promise<void>;
+  registerPasskeyOnDevice: (deviceName?: string) => Promise<boolean>;
+  removePasskey: (credentialId: string) => Promise<void>;
+  toggleDevPasskeyLock: () => Promise<void>;
+  verifyDevTouchId: () => Promise<boolean>;
+  signOutUser: () => Promise<void>;
   unlockLocalDevRole: () => void;
 
   // API & AI Workspace Rearrangement
@@ -275,6 +314,31 @@ interface AppStore extends PersistedData {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let cloudPushTimer: ReturnType<typeof setTimeout> | null = null;
+let authSubscribed = false;
+
+function scheduleCloudPush(state: AppStore) {
+  if (!isSupabaseConfigured || !state.cloudUserId || state.demoMode) return;
+  if (cloudPushTimer) clearTimeout(cloudPushTimer);
+  const userId = state.cloudUserId;
+  const academicYear = state.academicYear;
+  const slice: RealWorkspaceSlice = {
+    subjects: state.subjects,
+    files: state.files.map((f) => ({ ...f, contentPages: f.contentPages.slice(0, 6) })),
+    exams: state.exams,
+    schedule: state.schedule,
+    homeworks: state.homeworks,
+    grades: state.grades,
+    mails: state.mails,
+    packs: state.packs,
+    tdChannels: state.tdChannels,
+    projects: state.projects,
+    boostcampSynced: state.boostcampSynced,
+  };
+  cloudPushTimer = setTimeout(() => {
+    void pushCloudWorkspace(userId, academicYear, slice);
+  }, 1200);
+}
 
 function persist(state: AppStore) {
   const snapshot: PersistedData = {
@@ -310,10 +374,17 @@ function persist(state: AppStore) {
     lastSyncLabel: state.lastSyncLabel,
   };
   void saveWorkspaceSnapshot(snapshot);
+  scheduleCloudPush(state);
 }
 
 export const useAppStore = create<AppStore>((set, get) => ({
   hydrated: false,
+  cloudUserId: null,
+  cloudConnected: false,
+  microsoftProviderToken: null,
+  enrolledPasskeys: [],
+  devPasskeyRequired: false,
+  devPasskeyUnlockedUntil: null,
   theme: 'dark',
   academicYear: getCurrentAcademicYear(),
   view: 'home',
@@ -368,15 +439,19 @@ export const useAppStore = create<AppStore>((set, get) => ({
       savedFiles = savedFiles.filter((f) => !f.academicYear || f.academicYear === currentYear);
     }
 
-    // Check URL flag ?dev=1 for local dev access before Supabase Lot 2
+    // Local ?dev=1 helper is STRICTLY disabled once Supabase server auth is configured
     const hashQuery = typeof window !== 'undefined' ? window.location.hash : '';
-    const wantsDev = hashQuery.includes('dev=1') || (typeof window !== 'undefined' && window.location.search.includes('dev=1'));
+    const wantsDev =
+      !isSupabaseConfigured &&
+      (hashQuery.includes('dev=1') || (typeof window !== 'undefined' && window.location.search.includes('dev=1')));
 
     const loadedProfile: UserProfile = saved?.profile
       ? { ...EMPTY_PROFILE, ...saved.profile }
       : { ...EMPTY_PROFILE };
 
-    if (wantsDev && loadedProfile.role !== 'dev') {
+    if (isSupabaseConfigured) {
+      loadedProfile.role = 'student'; // Role MUST come exclusively from server JWT/profiles in production
+    } else if (wantsDev && loadedProfile.role !== 'dev') {
       loadedProfile.role = 'dev';
     }
 
@@ -393,6 +468,34 @@ export const useAppStore = create<AppStore>((set, get) => ({
       selectedMailId: saved?.mails?.[0]?.id ?? '',
       hydrated: true,
     }));
+
+    if (isSupabaseConfigured && supabase) {
+      const [sessionRes, globalCfg, cloudSigs] = await Promise.all([
+        supabase.auth.getSession(),
+        fetchGlobalConfig(),
+        fetchCloudSupportSignatures(),
+      ]);
+
+      if (globalCfg.announcement || globalCfg.flags || globalCfg.remoteSelectors || cloudSigs.length > 0) {
+        set((s) => ({
+          announcement: globalCfg.announcement ?? s.announcement,
+          flags: globalCfg.flags ?? s.flags,
+          remoteSelectors: globalCfg.remoteSelectors ?? s.remoteSelectors,
+          supportSignatures: cloudSigs.length > 0 ? cloudSigs : s.supportSignatures,
+        }));
+      }
+
+      if (sessionRes.data.session) {
+        await get().syncFromSupabaseSession(sessionRes.data.session);
+      }
+
+      if (!authSubscribed) {
+        authSubscribed = true;
+        supabase.auth.onAuthStateChange((_event, nextSession) => {
+          void get().syncFromSupabaseSession(nextSession);
+        });
+      }
+    }
 
     if (purgedCount > 0) {
       get().showToast(`Nouvelle année ${currentYear} : ${purgedCount} ancien(s) fichier(s) purgé(s)`);
@@ -731,9 +834,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
     get().showToast('Devoir supprimé');
   },
 
-  // ---------------- PROFILE & AUTH ----------------
+  // ---------------- PROFILE & AUTH (LOT 2 SUPABASE + PASSKEYS) ----------------
   updateProfile: (patch) => {
     set((s) => ({ profile: { ...s.profile, ...patch } }));
+    const uid = get().cloudUserId;
+    if (uid) void updateServerProfile(uid, patch);
     persist(get());
   },
 
@@ -755,11 +860,165 @@ export const useAppStore = create<AppStore>((set, get) => ({
       onboardingOpen: false,
       view: 'home',
     }));
+    const uid = get().cloudUserId;
+    if (uid) {
+      void updateServerProfile(uid, { pseudo: get().profile.pseudo });
+    }
     persist(get());
     get().showToast(`Bienvenue ${firstName} · Lance la synchronisation Boostcamp sur Accueil`);
   },
 
+  syncFromSupabaseSession: async (session) => {
+    if (!session?.user) {
+      set({
+        cloudUserId: null,
+        cloudConnected: false,
+        microsoftProviderToken: null,
+        enrolledPasskeys: [],
+        devPasskeyUnlockedUntil: null,
+      });
+      return;
+    }
+
+    const uid = session.user.id;
+    const providerToken = session.provider_token ?? null;
+    const [serverProf, cloudWs, passkeys, cloudSigs] = await Promise.all([
+      fetchServerProfile(uid),
+      pullCloudWorkspace<Partial<RealWorkspaceSlice>>(uid),
+      listMyPasskeys(uid),
+      fetchCloudSupportSignatures(),
+    ]);
+
+    const email = serverProf?.email ?? session.user.email ?? '';
+    const derived = deriveNameFromEmail(email || 'etudiant.ece@edu.ece.fr');
+    const role: UserRole = serverProf?.role ?? 'student';
+
+    const nextProfile: UserProfile = {
+      ...get().profile,
+      email,
+      firstName: serverProf?.first_name || derived.firstName,
+      lastName: serverProf?.last_name || derived.lastName,
+      pseudo: serverProf?.pseudo || get().profile.pseudo || `${derived.firstName.toLowerCase()}_ece`,
+      promo: serverProf?.promo || get().profile.promo,
+      semester: serverProf?.semester || get().profile.semester || 'Semestre 1',
+      tdGroup: serverProf?.td_group || '',
+      tdVerified: Boolean(serverProf?.td_verified),
+      authMethod: session.user.app_metadata?.provider === 'azure' ? 'microsoft' : 'otp',
+      role, // Strictly server-verified role!
+      bio: serverProf?.bio ?? get().profile.bio,
+      bannerId: serverProf?.banner_id || get().profile.bannerId,
+      ringId: serverProf?.ring_id || get().profile.ringId,
+      promoBadges: serverProf?.promo_badges ?? get().profile.promoBadges,
+      onboardingDone: true,
+    };
+
+    const wsPatch: Partial<RealWorkspaceSlice> =
+      cloudWs?.payload && cloudWs.academicYear === get().academicYear && !get().demoMode
+        ? {
+            subjects: cloudWs.payload.subjects ?? get().subjects,
+            files: cloudWs.payload.files ?? get().files,
+            exams: cloudWs.payload.exams ?? get().exams,
+            schedule: cloudWs.payload.schedule ?? get().schedule,
+            homeworks: cloudWs.payload.homeworks ?? get().homeworks,
+            grades: cloudWs.payload.grades ?? get().grades,
+            mails: cloudWs.payload.mails ?? get().mails,
+            packs: cloudWs.payload.packs ?? get().packs,
+            boostcampSynced: cloudWs.payload.boostcampSynced ?? get().boostcampSynced,
+          }
+        : {};
+
+    set({
+      cloudUserId: uid,
+      cloudConnected: true,
+      microsoftProviderToken: providerToken,
+      enrolledPasskeys: passkeys,
+      devPasskeyRequired: Boolean(serverProf?.dev_passkey_required),
+      profile: nextProfile,
+      onboardingOpen: false,
+      supportSignatures: cloudSigs.length > 0 ? cloudSigs : get().supportSignatures,
+      ...wsPatch,
+    });
+
+    if (role === 'admin' || role === 'dev') {
+      const [users, logs] = await Promise.all([fetchManagedUsersCloud(), fetchAuditLogCloud()]);
+      set({ managedUsers: users, auditLog: logs });
+    }
+
+    persist(get());
+  },
+
+  registerPasskeyOnDevice: async (deviceName) => {
+    const res = await registerDevicePasskey(deviceName);
+    if (!res.ok) {
+      get().showToast(res.error);
+      return false;
+    }
+    const uid = get().cloudUserId;
+    if (uid) {
+      const next = await listMyPasskeys(uid);
+      set({ enrolledPasskeys: next });
+    }
+    get().showToast('Clé d’accès Face ID / Touch ID activée sur cet appareil');
+    return true;
+  },
+
+  removePasskey: async (credentialId) => {
+    const { error } = await deleteMyPasskey(credentialId);
+    if (error) {
+      get().showToast(error);
+      return;
+    }
+    set((s) => ({
+      enrolledPasskeys: s.enrolledPasskeys.filter((p) => p.id !== credentialId),
+    }));
+    get().showToast('Clé d’accès supprimée');
+  },
+
+  toggleDevPasskeyLock: async () => {
+    const next = !get().devPasskeyRequired;
+    const uid = get().cloudUserId;
+    set({ devPasskeyRequired: next });
+    if (uid) await updateServerProfile(uid, { devPasskeyRequired: next });
+    get().showToast(
+      next
+        ? 'Double verrou Touch ID activé pour les actions critiques de Console Dev'
+        : 'Double verrou Touch ID désactivé'
+    );
+  },
+
+  verifyDevTouchId: async () => {
+    const email = get().profile.email;
+    const res = await verifyDevStepUpPasskey(email);
+    if (!res.ok) {
+      get().showToast(res.error);
+      return false;
+    }
+    set({ devPasskeyUnlockedUntil: Date.now() + 15 * 60_000 });
+    get().showToast('Console Dev déverrouillée par Touch ID (15 min)');
+    return true;
+  },
+
+  signOutUser: async () => {
+    await signOutCloud();
+    set({
+      cloudUserId: null,
+      cloudConnected: false,
+      microsoftProviderToken: null,
+      enrolledPasskeys: [],
+      devPasskeyUnlockedUntil: null,
+      profile: EMPTY_PROFILE,
+      onboardingOpen: true,
+      view: 'home',
+    });
+    persist(get());
+    get().showToast('Déconnecté de BetterBoostcamp');
+  },
+
   unlockLocalDevRole: () => {
+    if (isSupabaseConfigured) {
+      get().showToast('En production, le rôle dev est attribué exclusivement côté serveur (Supabase).');
+      return;
+    }
     set((s) => ({
       profile: {
         ...s.profile,
@@ -769,7 +1028,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       onboardingOpen: false,
     }));
     persist(get());
-    get().showToast('Accès Console Dev local activé (mode développeur)');
+    get().showToast('Accès Console Dev local activé (mode pré-Supabase)');
   },
 
   // ---------------- API & AI WORKSPACE REARRANGEMENT ----------------
@@ -1304,7 +1563,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   // ---------------- SUPPORT PETITION ----------------
   signSupportPetition: async (anonymous) => {
-    const { profile, supportSignatures, mySignatureReceipt } = get();
+    const { profile, supportSignatures, mySignatureReceipt, cloudUserId } = get();
     if (mySignatureReceipt) {
       get().showToast('Tu as déjà signé la feuille de soutien');
       return;
@@ -1319,6 +1578,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
       anonymous,
       prevHash,
     });
+    if (cloudUserId && isSupabaseConfigured) {
+      const { error } = await insertCloudSupportSignature(cloudUserId, sig);
+      if (error) {
+        get().showToast(`Signature déjà enregistrée ou refusée : ${error}`);
+        return;
+      }
+    }
     set({
       supportSignatures: [...supportSignatures, sig],
       mySignatureReceipt: sig.receiptCode,
@@ -1330,6 +1596,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
   revokeSupportSignature: () => {
     const receipt = get().mySignatureReceipt;
     if (!receipt) return;
+    const uid = get().cloudUserId;
+    if (uid && isSupabaseConfigured) {
+      void deleteCloudSupportSignature(uid);
+    }
     set((s) => ({
       supportSignatures: s.supportSignatures.filter((x) => x.receiptCode !== receipt),
       mySignatureReceipt: null,
@@ -1445,12 +1715,46 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   triggerOneDriveSync: () => {
+    const token = get().microsoftProviderToken;
     const nowLabel = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-    set((s) => ({
-      storageSettings: { ...s.storageSettings, lastOneDriveSync: `Aujourd’hui · ${nowLabel}` },
-    }));
-    persist(get());
-    get().showToast('Synchronisation OneDrive ECE préparée (connecteur Entra ID en Lot 2)');
+    if (!token) {
+      set((s) => ({
+        storageSettings: { ...s.storageSettings, lastOneDriveSync: `Prêt (${nowLabel})` },
+      }));
+      persist(get());
+      get().showToast('Connecte-toi via Microsoft Entra ID (@edu.ece.fr) pour pousser les fichiers vers ton OneDrive 1 To');
+      return;
+    }
+    void (async () => {
+      const probe = await probeOneDriveAccess(token);
+      if (!probe.ok) {
+        get().showToast(probe.error ?? 'Accès OneDrive indisponible');
+        return;
+      }
+      const { files, subjects, storageSettings } = get();
+      const targetFiles =
+        storageSettings.oneDriveScope === 'all'
+          ? files
+          : files.filter((f) => storageSettings.oneDriveSubjectIds.includes(f.subjectId));
+      let uploaded = 0;
+      for (const f of targetFiles) {
+        const rec = await loadFileBlob(f.id);
+        if (!rec?.blob) continue;
+        const subjName = subjects.find((s) => s.id === f.subjectId)?.name ?? 'Cours';
+        const res = await uploadFileToOneDrive({
+          providerToken: token,
+          subjectName: subjName,
+          fileName: f.title,
+          blob: rec.blob,
+        });
+        if (res.ok) uploaded += 1;
+      }
+      set((s) => ({
+        storageSettings: { ...s.storageSettings, lastOneDriveSync: `Aujourd’hui · ${nowLabel}` },
+      }));
+      persist(get());
+      get().showToast(`${uploaded} fichier(s) synchronisé(s) sur OneDrive ECE`);
+    })();
   },
 
   togglePwaFileCache: (fileId) => {
@@ -1490,8 +1794,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   updateAnnouncement: (patch) => {
     const actor = get().profile.email || 'admin@edu.ece.fr';
+    const nextAnn = { ...get().announcement, ...patch, updatedBy: actor };
     set((s) => ({
-      announcement: { ...s.announcement, ...patch, updatedBy: actor },
+      announcement: nextAnn,
       auditLog: [
         {
           id: `au-${Date.now()}`,
@@ -1502,6 +1807,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
         ...s.auditLog,
       ],
     }));
+    if (isSupabaseConfigured && get().cloudUserId) {
+      void saveGlobalConfig('announcement', nextAnn, actor);
+    }
     persist(get());
     get().showToast('Bandeau d’annonce mis à jour');
   },
@@ -1509,8 +1817,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
   toggleFeatureFlag: (flag) => {
     const actor = get().profile.email || 'dev@edu.ece.fr';
     const nextVal = !get().flags[flag];
+    const nextFlags = { ...get().flags, [flag]: nextVal };
     set((s) => ({
-      flags: { ...s.flags, [flag]: nextVal },
+      flags: nextFlags,
       auditLog: [
         {
           id: `au-${Date.now()}`,
@@ -1521,6 +1830,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
         ...s.auditLog,
       ],
     }));
+    if (isSupabaseConfigured && get().cloudUserId) {
+      void saveGlobalConfig('feature_flags', nextFlags, actor);
+    }
     persist(get());
   },
 
@@ -1567,6 +1879,19 @@ export const useAppStore = create<AppStore>((set, get) => ({
   changeUserRole: (userId, role) => {
     const target = get().managedUsers.find((u) => u.id === userId);
     const actor = get().profile.email || 'dev@edu.ece.fr';
+    if (isSupabaseConfigured && get().cloudUserId) {
+      void setUserRoleCloud(userId, role).then(({ error }) => {
+        if (error) {
+          get().showToast(`Refus serveur : ${error}`);
+          return;
+        }
+        set((s) => ({
+          managedUsers: s.managedUsers.map((u) => (u.id === userId ? { ...u, role } : u)),
+        }));
+        get().showToast(`Rôle serveur mis à jour : ${role}`);
+      });
+      return;
+    }
     set((s) => ({
       managedUsers: s.managedUsers.map((u) => (u.id === userId ? { ...u, role } : u)),
       auditLog: [
@@ -1585,8 +1910,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   saveRemoteSelectors: (remoteSelectors) => {
     const actor = get().profile.email || 'dev@edu.ece.fr';
+    let parsedJson: unknown;
     try {
-      JSON.parse(remoteSelectors);
+      parsedJson = JSON.parse(remoteSelectors);
     } catch {
       get().showToast('JSON invalide — configuration non enregistrée');
       return;
@@ -1603,6 +1929,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
         ...s.auditLog,
       ],
     }));
+    if (isSupabaseConfigured && get().cloudUserId) {
+      void saveGlobalConfig('remote_selectors', parsedJson, actor);
+    }
     persist(get());
     get().showToast('Remote Config sélecteurs enregistré');
   },
