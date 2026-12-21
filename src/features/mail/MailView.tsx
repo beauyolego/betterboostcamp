@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { ArrowLeft, ExternalLink, RefreshCw } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 
 interface MailViewProps {
@@ -12,11 +12,22 @@ export function MailView({ isMobileMode = false }: MailViewProps) {
   const openMail = useAppStore((s) => s.openMail);
   const setMailPriority = useAppStore((s) => s.setMailPriority);
   const toggleMailRead = useAppStore((s) => s.toggleMailRead);
+  const syncMailsFromSources = useAppStore((s) => s.syncMailsFromSources);
   const setView = useAppStore((s) => s.setView);
 
   const [prioFilter, setPrioFilter] = useState<'all' | 'P1' | 'P2' | 'P3'>('all');
   const [srcFilter, setSrcFilter] = useState<'all' | 'Boostcamp' | 'Outlook'>('all');
   const [mobileReading, setMobileReading] = useState(false);
+  const [syncingMails, setSyncingMails] = useState(false);
+
+  const handleSyncMails = async () => {
+    setSyncingMails(true);
+    try {
+      await syncMailsFromSources();
+    } finally {
+      setSyncingMails(false);
+    }
+  };
 
   const filtered = useMemo(
     () =>
@@ -40,12 +51,17 @@ export function MailView({ isMobileMode = false }: MailViewProps) {
               Annonces Boostcamp & Outlook triées par importance (P1 / P2 / P3)
             </span>
           </div>
-          <a href="https://outlook.office.com/" target="_blank" rel="noreferrer" className="btn btn-brand btn-sm">
-            Ouvrir Outlook <ExternalLink className="ic-sm" />
-          </a>
+          <div className="toolbar-grp">
+            <button type="button" className="btn btn-brand btn-sm" onClick={handleSyncMails} disabled={syncingMails}>
+              <RefreshCw className="ic-sm" /> {syncingMails ? 'Synchro…' : 'Synchroniser mails'}
+            </button>
+            <a href="https://outlook.office.com/" target="_blank" rel="noreferrer" className="btn btn-sm">
+              Ouvrir Outlook <ExternalLink className="ic-sm" />
+            </a>
+          </div>
         </header>
         <div className="panel panel-pad muted" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
-          Aucun mail synchronisé pour le moment. La lecture automatique des annonces Boostcamp et d’Outlook s’activera avec la connexion Microsoft (Lot 2) et le pont Extension PC (Lot 3).
+          Aucun mail synchronisé pour le moment. Clique sur <strong>Synchroniser mails</strong> (via Microsoft Connect ou l’extension Chrome PC ouverte sur Boostcamp / Outlook Web) pour trier automatiquement tes annonces et mails en <strong>P1 / P2 / P3</strong> et détecter les cours déplacés ou annulés.
         </div>
       </div>
     );
@@ -77,9 +93,14 @@ export function MailView({ isMobileMode = false }: MailViewProps) {
               </div>
             </div>
           </div>
-          <a href="https://outlook.office.com/" target="_blank" rel="noreferrer" className="btn btn-sm">
-            Ouvrir Outlook <ExternalLink className="ic-sm" />
-          </a>
+          <div className="toolbar-grp">
+            <button type="button" className="btn btn-sm" onClick={handleSyncMails} disabled={syncingMails}>
+              <RefreshCw className="ic-sm" /> {syncingMails ? 'Synchro…' : 'Actualiser'}
+            </button>
+            <a href="https://outlook.office.com/" target="_blank" rel="noreferrer" className="btn btn-sm">
+              Ouvrir Outlook <ExternalLink className="ic-sm" />
+            </a>
+          </div>
         </div>
       )}
 

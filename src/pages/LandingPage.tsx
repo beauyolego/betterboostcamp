@@ -168,10 +168,10 @@ export function LandingPage({ onOpenApp, onOpenPrivacy, onOpenSupport }: Landing
                 Avec l’extension Chrome MV3
               </div>
               <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.65 }}>
-                Débloque la synchronisation automatique silencieuse avec Boostcamp, Pronote Campus, Outlook et prochainement Glyps
+                Débloque la synchronisation automatique silencieuse avec Boostcamp, Planning Omnes, Outlook et prochainement Glyps
                 (impossible depuis un site web seul pour des raisons de sécurité navigateur CORS).
               </p>
-              <div className="status-txt"><i />Publication Chrome Web Store (bêta ECE) prévue en Phase suivante</div>
+              <div className="status-txt is-brand"><i />Extension Chrome MV3 v6 prête (pont Boostcamp → Site Web + Boîte mail)</div>
             </div>
           </div>
         </section>

@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Download, Mail, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Calendar, ChevronLeft, ChevronRight, Download, Mail, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { addDays, buildCorrectedIcs, getWeekStart, toIsoDate } from '@/lib/ics';
+import { PLANNING_OMNES_BASE_URL } from '@/lib/boostcampParser';
 
 interface CalendarViewProps {
   isMobileMode?: boolean;
@@ -23,9 +24,17 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
   const openMail = useAppStore((s) => s.openMail);
   const jumpToCourseSubject = useAppStore((s) => s.jumpToCourseSubject);
   const importIcsSchedule = useAppStore((s) => s.importIcsSchedule);
+  const syncPlanningOmnesFromUrl = useAppStore((s) => s.syncPlanningOmnesFromUrl);
+  const storageSettings = useAppStore((s) => s.storageSettings);
+  const updateStorageSettings = useAppStore((s) => s.updateStorageSettings);
+  const extensionStatus = useAppStore((s) => s.extensionStatus);
   const addExam = useAppStore((s) => s.addExam);
   const deleteExam = useAppStore((s) => s.deleteExam);
   const showToast = useAppStore((s) => s.showToast);
+
+  const [planningUrlDraft, setPlanningUrlDraft] = useState(storageSettings.personalPlanningUrl || '');
+  const [syncingPlanning, setSyncingPlanning] = useState(false);
+  const personalPlanningHref = storageSettings.personalPlanningUrl?.trim() || PLANNING_OMNES_BASE_URL;
 
   const [weekOffset, setWeekOffset] = useState(0);
   const [mobileDayIdx, setMobileDayIdx] = useState<number>(() => {
@@ -164,10 +173,10 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
             <div className="panel panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ fontWeight: 600, fontSize: 14.5 }}>Emploi du temps non connecté</div>
               <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
-                Importe ton fichier Pronote <span className="mono">.ics</span> ci-dessous (ou depuis ton PC) pour afficher tes séances jour par jour.
+                Importe ton fichier Planning Omnes <span className="mono">.ics</span> ci-dessous (ou depuis ton PC) pour afficher tes séances jour par jour.
               </p>
               <button type="button" className="btn btn-brand btn-sm" onClick={() => icsInputRef.current?.click()}>
-                <Upload className="ic-sm" /> Importer Pronote (.ics)
+                <Upload className="ic-sm" /> Importer Planning (.ics)
               </button>
             </div>
           ) : dayEvents.length === 0 ? (
@@ -290,7 +299,7 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
             <Plus className="ic-sm" /> Examen (J-X)
           </button>
           <button type="button" className="btn btn-brand btn-sm" onClick={() => icsInputRef.current?.click()}>
-            <Upload className="ic-sm" /> Importer Pronote (.ics)
+            <Upload className="ic-sm" /> Importer Planning (.ics)
           </button>
           {schedule.length > 0 && (
             <button type="button" className="btn btn-sm" onClick={downloadIcs}>
@@ -361,21 +370,48 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
       )}
 
       {schedule.length === 0 ? (
-        <div className="panel panel-pad" style={{ maxWidth: 660, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="panel panel-pad" style={{ maxWidth: 680, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 600 }}>
             <Calendar className="ic" style={{ color: 'var(--brand)' }} />
-            <span>Connecte ton Emploi du temps Pronote</span>
+            <span>Connecte ton Emploi du temps (Planning Omnes)</span>
           </div>
           <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6 }}>
-            Exporte ton calendrier <span className="mono">.ics</span> depuis Pronote / Campus ECE puis importe-le ici.
-            Toutes tes séances seront parsées localement avec détection des déplacements et annulations.
+            Exporte ton calendrier <span className="mono">.ics</span> depuis <strong>Planning Omnes</strong> ou colle ton lien personnel ci-dessous (enregistré uniquement dans ton navigateur, jamais partagé).
           </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              type="url"
+              className="input"
+              style={{ flex: 1, minWidth: 240 }}
+              value={planningUrlDraft}
+              onChange={(e) => setPlanningUrlDraft(e.target.value)}
+              placeholder="https://planning-paris.omneseducation.com/etudiant?identifiant=..."
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={syncingPlanning}
+              onClick={async () => {
+                const cleanUrl = planningUrlDraft.trim();
+                updateStorageSettings({ personalPlanningUrl: cleanUrl });
+                if (extensionStatus.connected && cleanUrl) {
+                  setSyncingPlanning(true);
+                  await syncPlanningOmnesFromUrl(cleanUrl);
+                  setSyncingPlanning(false);
+                } else {
+                  showToast('Lien personnel Planning Omnes enregistré localement');
+                }
+              }}
+            >
+              <RefreshCw className="ic-sm" /> {extensionStatus.connected ? (syncingPlanning ? 'Synchro…' : 'Synchroniser URL') : 'Enregistrer le lien'}
+            </button>
+          </div>
           <div className="toolbar-grp">
             <button type="button" className="btn btn-brand btn-sm" onClick={() => icsInputRef.current?.click()}>
               <Upload className="ic-sm" /> Importer mon fichier .ics
             </button>
-            <a href="https://campus.ece.fr/" target="_blank" rel="noreferrer" className="btn btn-sm">
-              Ouvrir Campus / Pronote ↗
+            <a href={personalPlanningHref} target="_blank" rel="noreferrer" className="btn btn-sm">
+              Ouvrir Planning Omnes ↗
             </a>
           </div>
         </div>

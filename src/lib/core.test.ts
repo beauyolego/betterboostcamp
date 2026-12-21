@@ -6,6 +6,14 @@ import { AiRearrangePlanSchema, cleanSubjectNameDeterministically, verifyHighlig
 import { isSupabaseConfigured, isValidEceEmail } from './supabaseClient';
 import { detectDefaultDeviceName } from './passkeyClient';
 import { probeOneDriveAccess } from './oneDriveClient';
+import {
+  convertLegacyV5StorageToLot3Payload,
+  extractTdGroupFromText,
+  isAllowedPlanningUrl,
+  isValidBoostcampFileUrl,
+  reconcileBoostcampCourses,
+} from './boostcampParser';
+import { classifyMailPriority, ingestMessagesAndApplyScheduleDiffs } from './mailEngine';
 import { buildStrict15Prompt, isEligibleForTdShare, parseBbqcmText } from './schemas';
 import { createChainedSignature, deriveNameFromEmail, GENESIS_HASH, verifyLedgerIntegrity } from './petition';
 import { searchWorkspace } from './search';
@@ -282,5 +290,113 @@ describe('Lot 2 cloud auth guards, Passkeys & OneDrive Graph helpers', () => {
     const res = await probeOneDriveAccess('');
     expect(res.ok).toBe(false);
     expect(res.error).toBeTruthy();
+  });
+});
+
+describe('Lot 3 Boostcamp bridge, TD detector, v5 migration, Planning Omnes & Mail diff engine', () => {
+  it('validates Boostcamp file URLs and Planning Omnes URLs strictly', () => {
+    expect(isValidBoostcampFileUrl('https://boostcamp.omneseducation.com/pluginfile.php/1234/mod_resource/content/1/CM01.pdf')).toBe(true);
+    expect(isValidBoostcampFileUrl('https://boostcamp.omneseducation.com/mod/resource/view.php?id=9876')).toBe(true);
+    expect(isValidBoostcampFileUrl('https://boostcamp.omneseducation.com/mod/folder/view.php?id=123')).toBe(false);
+    expect(isValidBoostcampFileUrl('https://evil.example.com/pluginfile.php/1.pdf')).toBe(false);
+
+    expect(isAllowedPlanningUrl('https://planning-paris.omneseducation.com/etudiant')).toBe(true);
+    expect(isAllowedPlanningUrl('http://planning-paris.omneseducation.com/etudiant')).toBe(false);
+    expect(isAllowedPlanningUrl('https://random-site.org/cal.ics')).toBe(false);
+  });
+
+  it('extracts normalized TD groups from diverse ECE formats', () => {
+    expect(extractTdGroupFromText('Inscrit dans ING1-TD04 · Semestre 1')).toBe('TD 04');
+    expect(extractTdGroupFromText('Groupe TD 7 - Campus Paris')).toBe('TD 07');
+    expect(extractTdGroupFromText('B3_TD12 Mathématiques')).toBe('TD 12');
+    expect(extractTdGroupFromText('Cours général sans groupe')).toBeNull();
+  });
+
+  it('reconciles Boostcamp courses, preserves truthful names and migrates legacy v5 storage', () => {
+    const legacy = convertLegacyV5StorageToLot3Payload({
+      'course:42': {
+        id: '42',
+        title: '[2026-2027] Systèmes embarqués STM32 - Semestre 2',
+        url: 'https://boostcamp.omneseducation.com/course/view.php?id=42',
+        resources: [
+          {
+            title: 'TP01 Bus SPI.pdf',
+            url: 'https://boostcamp.omneseducation.com/pluginfile.php/42/mod_resource/content/1/TP01.pdf',
+            section: 'Semaine 3',
+          },
+        ],
+      },
+      'course:99': {
+        id: '99',
+        title: 'Toolbox Scolarité ECE',
+        url: 'https://boostcamp.omneseducation.com/course/view.php?id=99',
+        space: 'toolbox',
+        resources: [],
+      },
+      bbProfile: { tdGroup: 'TD 4' },
+    });
+
+    expect(legacy).not.toBeNull();
+    expect(legacy?.migratedFromV5).toBe(true);
+    expect(legacy?.detectedTdGroup).toBe('TD 04');
+
+    const rec = reconcileBoostcampCourses(legacy!.courses, [], [], '2026-2027');
+    expect(rec.addedSubjects).toBe(2);
+    expect(rec.addedFiles).toBe(1);
+    expect(rec.subjects[0].name).toContain('Systèmes embarqués STM32');
+    expect(rec.subjects[0].semesterTag).toBe('S2');
+    expect(rec.subjects[1].semesterTag).toBe('toolbox');
+    expect(rec.files[0].sourceUrl).toContain('pluginfile.php');
+  });
+
+  it('classifies mails in P1/P2/P3 and flags moved/cancelled courses on the schedule automatically', () => {
+    expect(classifyMailPriority('M. Garnier', '[URGENT] TP STM32 déplacé — Salle Labo 02', 'Séance reportée à 15h45-17h45')).toBe('P1');
+    expect(classifyMailPriority('Dr. Haddad', 'Nouveau support CM05 disponible', 'Les slides sont en ligne sur Boostcamp')).toBe('P2');
+    expect(classifyMailPriority('BDE ECE', 'Soirée ski & newsletter campus', 'Inscriptions ouvertes')).toBe('P3');
+
+    const baseSchedule = [
+      {
+        id: 'ev-stm32',
+        subjectId: 's-emb',
+        title: 'TP Bus SPI / STM32',
+        day: 4 as const,
+        start: 9,
+        end: 11,
+        room: 'Labo 04',
+        teacher: 'M. Garnier',
+      },
+    ];
+    const baseSubjects = [
+      { id: 's-emb', name: 'Systèmes embarqués', shortName: 'Emb.', dot: '#10B981', space: 'courses' as const, coef: 4 },
+    ];
+
+    const res = ingestMessagesAndApplyScheduleDiffs(
+      [
+        {
+          sender: 'M. Garnier',
+          subject: 'TP STM32 déplacé',
+          body: 'La séance STM32 est déplacée à 15h45-17h45 en Salle E401.',
+          source: 'Outlook',
+        },
+        {
+          sender: 'BDE ECE',
+          subject: 'Soirée de fin de semestre',
+          body: 'Venez nombreux au gala.',
+          source: 'Outlook',
+        },
+      ],
+      [],
+      baseSchedule,
+      baseSubjects
+    );
+
+    expect(res.addedMails).toBe(2);
+    expect(res.mails[0].priority).toBe('P1');
+    expect(res.mails[1].priority).toBe('P3');
+    expect(res.updatedEvents).toBe(1);
+    expect(res.schedule[0].status).toBe('moved');
+    expect(res.schedule[0].room).toBe('Salle E401');
+    expect(res.schedule[0].mailId).toBe(res.mails[0].id);
+    expect(res.mails[0].scheduleImpact?.eventId).toBe('ev-stm32');
   });
 });

@@ -20,9 +20,17 @@ for (const pwaFile of ['sw.js', 'manifest.webmanifest']) {
   if (fs.existsSync(target)) fs.unlinkSync(target);
 }
 
-// Copy MV3 manifest, service worker & icons
-fs.copyFileSync(path.join(extSrcDir, 'manifest.json'), path.join(distExtDir, 'manifest.json'));
-fs.copyFileSync(path.join(extSrcDir, 'background.js'), path.join(distExtDir, 'background.js'));
+// Copy MV3 manifest, service worker, Lot 3 content scripts & icons
+const extFiles = [
+  'manifest.json',
+  'background.js',
+  'content-bridge.js',
+  'content-boostcamp.js',
+  'content-outlook.js',
+];
+for (const f of extFiles) {
+  fs.copyFileSync(path.join(extSrcDir, f), path.join(distExtDir, f));
+}
 fs.cpSync(path.join(extSrcDir, 'icons'), path.join(distExtDir, 'icons'), { recursive: true });
 
 // Remove PWA manifest link in extension index.html to keep Chrome console 100% clean
@@ -47,4 +55,4 @@ function stripDsStore(dir) {
 }
 stripDsStore(distExtDir);
 
-console.log('[build:ext] OK — Extension Chrome MV3 prête dans dist-ext/');
+console.log('[build:ext] OK — Extension Chrome MV3 Lot 3 prête dans dist-ext/');

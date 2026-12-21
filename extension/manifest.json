@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "BetterBoostcamp v6 (Dev)",
+  "name": "BetterBoostcamp v6",
   "version": "6.0.0",
-  "version_name": "6.0.0-dev — Socle React unifié",
-  "description": "Espace étudiant ECE : cours PDF hors ligne, QCM ancrés KaTeX, emploi du temps corrigé et notes Mode B. Extension étudiante indépendante.",
+  "version_name": "6.0.0 — Lot 3 Pont Boostcamp → Site Web & Boîte mail",
+  "description": "Point d'entrée Boostcamp → BetterBoostcamp : synchronise cours, PDF hors ligne, groupe TD, Planning Omnes et Boîte mail. Extension étudiante indépendante.",
   "permissions": [
     "storage",
     "alarms",
@@ -14,6 +14,7 @@
     "https://boostcamp.omneseducation.com/*",
     "https://planning-paris.omneseducation.com/*",
     "https://outlook.office.com/*",
+    "https://outlook.office365.com/*",
     "https://ece.glyps.fr/*"
   ],
   "optional_host_permissions": [
@@ -43,6 +44,38 @@
     "service_worker": "background.js",
     "type": "module"
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://boostcamp.omneseducation.com/*"
+      ],
+      "js": [
+        "content-boostcamp.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://outlook.office.com/*",
+        "https://outlook.office365.com/*"
+      ],
+      "js": [
+        "content-outlook.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://beauyolego.github.io/betterboostcamp*",
+        "http://localhost:*/*",
+        "http://127.0.0.1:*/*"
+      ],
+      "js": [
+        "content-bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
   }

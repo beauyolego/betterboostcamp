@@ -268,10 +268,15 @@ export function SyncView({ isMobileMode = false }: { isMobileMode?: boolean }) {
   const syncing = useAppStore((s) => s.syncing);
   const lastSyncLabel = useAppStore((s) => s.lastSyncLabel);
   const triggerSync = useAppStore((s) => s.triggerSync);
+  const cacheAllBoostcampFilesOffline = useAppStore((s) => s.cacheAllBoostcampFilesOffline);
+  const extensionStatus = useAppStore((s) => s.extensionStatus);
   const files = useAppStore((s) => s.files);
   const simulatedOffline = useAppStore((s) => s.simulatedOffline);
+  const syncProgress = useAppStore((s) => s.syncProgress);
+  const syncStatusText = useAppStore((s) => s.syncStatusText);
 
   const offlineCount = files.filter((f) => f.offline).length;
+  const pendingBinaryCount = files.filter((f) => Boolean(f.sourceUrl) && !f.hasBinaryBlob).length;
 
   return (
     <div className="page-wrap centered">
@@ -305,13 +310,34 @@ export function SyncView({ isMobileMode = false }: { isMobileMode?: boolean }) {
         <div className="panel">
           <div className="panel-head">
             <span style={{ fontWeight: 600 }}>Sources connectées</span>
+            {extensionStatus.connected && (
+              <span className="status-txt is-brand"><i />Extension v{extensionStatus.version} active</span>
+            )}
           </div>
           <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {[
-              { name: 'Boostcamp (cours, PDF & groupe TD)', meta: 'Extension Chrome MV3 (CORS)', status: 'Mode démo Web' },
-              { name: 'Pronote Campus (emploi du temps iCal)', meta: 'Flux .ics + diff mails', status: 'Actif' },
-              { name: 'Outlook / Microsoft Entra ID', meta: 'Microsoft Graph (en test DSI) ou Outlook Web', status: 'Prêt' },
-              { name: 'Glyps (associations & cotisations)', meta: 'https://ece.glyps.fr/portal/home', status: 'Bientôt' },
+              {
+                name: 'Boostcamp (cours, PDF & groupe TD)',
+                meta: extensionStatus.connected
+                  ? `Pont Extension Chrome v${extensionStatus.version} · ${extensionStatus.cachedCoursesCount} cours · ${extensionStatus.detectedTdGroup || 'TD en attente'}`
+                  : 'Extension Chrome MV3 PC requise (contourne CORS et stocke les fichiers dans le site)',
+                status: extensionStatus.connected ? 'Connecté' : 'Extension requise',
+              },
+              {
+                name: 'Planning Omnes (emploi du temps iCal)',
+                meta: 'planning-paris.omneseducation.com · flux .ics + diff mails auto',
+                status: 'Actif',
+              },
+              {
+                name: 'Outlook / Annonces Boostcamp',
+                meta: 'Microsoft Graph (Mail.Read) + lecteur local Outlook Web via Extension',
+                status: extensionStatus.connected ? 'Connecté' : 'Prêt',
+              },
+              {
+                name: 'Glyps (associations & cotisations)',
+                meta: 'https://ece.glyps.fr/portal/home',
+                status: 'Bientôt',
+              },
             ].map((src) => (
               <div key={src.name} className="row lined">
                 <div className="row-body">
@@ -321,6 +347,17 @@ export function SyncView({ isMobileMode = false }: { isMobileMode?: boolean }) {
                 <span className="status-txt is-brand"><i />{src.status}</span>
               </div>
             ))}
+            {syncProgress !== null && (
+              <div style={{ marginTop: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
+                  <span className="dim">{syncStatusText || 'Synchronisation en cours…'}</span>
+                  <span className="mono dim">{syncProgress}%</span>
+                </div>
+                <div className="bar" style={{ height: 5 }}>
+                  <i style={{ width: `${syncProgress}%`, transition: 'width 240ms ease' }} />
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -329,13 +366,25 @@ export function SyncView({ isMobileMode = false }: { isMobileMode?: boolean }) {
             <span style={{ fontWeight: 600 }}>Cache hors ligne local (IndexedDB / Dexie)</span>
           </div>
           <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <ShieldCheck className="ic" style={{ color: 'var(--brand)' }} />
-              <span><strong>{offlineCount} / {files.length}</strong> supports en cache local lecture instantanée.</span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <ShieldCheck className="ic" style={{ color: 'var(--brand)' }} />
+                <span><strong>{offlineCount} / {files.length}</strong> supports en cache local lecture instantanée.</span>
+              </div>
+              {!isMobileMode && pendingBinaryCount > 0 && extensionStatus.connected && (
+                <button
+                  type="button"
+                  className="btn btn-brand btn-sm"
+                  disabled={syncing}
+                  onClick={() => void cacheAllBoostcampFilesOffline(25)}
+                >
+                  Stocker {pendingBinaryCount} fichier(s) hors ligne dans le site
+                </button>
+              )}
             </div>
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              Sur le site Web <span className="mono">github.io</span>, tes packs QCM, notes, devoirs et profil sont stockés
-              localement dans ton navigateur (Dexie). La synchronisation automatique des portails Omnes s’active dans l’extension Chrome.
+              Une fois synchronisés depuis ton PC avec l’extension Chrome, tes cours et fichiers binaires sont stockés
+              localement dans ton navigateur (<span className="mono">IndexedDB</span>) : ils restent accessibles sur le site même extension fermée.
             </p>
           </div>
         </div>

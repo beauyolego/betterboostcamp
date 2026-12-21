@@ -265,6 +265,14 @@ export async function setUserRoleCloud(targetUserId: string, newRole: UserRole):
   return error ? { error: error.message } : {};
 }
 
+export async function lockVerifiedTdCloud(verifiedTd: string): Promise<{ error?: string }> {
+  if (!supabase) return {};
+  const { error } = await supabase.rpc('lock_verified_td', {
+    verified_td: verifiedTd,
+  });
+  return error ? { error: error.message } : {};
+}
+
 export async function fetchAuditLogCloud(): Promise<AuditLogEntry[]> {
   if (!supabase) return [];
   const { data, error } = await supabase

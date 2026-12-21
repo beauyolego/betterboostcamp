@@ -339,7 +339,12 @@ export function SettingsView({ isMobileMode = false }: SettingsViewProps) {
               <div className="panel-pad" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {[
                   { label: 'Boostcamp', url: 'https://boostcamp.omneseducation.com/' },
-                  { label: 'Pronote Campus', url: 'https://campus.ece.fr/' },
+                  {
+                    label: 'Planning Omnes',
+                    url:
+                      storageSettings.personalPlanningUrl?.trim() ||
+                      'https://planning-paris.omneseducation.com/etudiant',
+                  },
                   { label: 'Outlook', url: 'https://outlook.office.com/' },
                   { label: 'Projets ECE', url: 'https://projets-ece.fr/' },
                   { label: 'Glyps (Assos)', url: 'https://ece.glyps.fr/portal/home' },

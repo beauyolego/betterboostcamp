@@ -47,6 +47,7 @@ import {
   fetchServerProfile,
   insertCloudSupportSignature,
   isSupabaseConfigured,
+  lockVerifiedTdCloud,
   pullCloudWorkspace,
   pushCloudWorkspace,
   saveGlobalConfig,
@@ -63,14 +64,32 @@ import {
   type EnrolledPasskey,
 } from '@/lib/passkeyClient';
 import { probeOneDriveAccess, uploadFileToOneDrive } from '@/lib/oneDriveClient';
+import {
+  isAllowedPlanningUrl,
+  reconcileBoostcampCourses,
+} from '@/lib/boostcampParser';
+import {
+  fetchOutlookGraphMails,
+  ingestMessagesAndApplyScheduleDiffs,
+} from '@/lib/mailEngine';
+import {
+  EMPTY_BRIDGE_STATUS,
+  fetchBoostcampBinaryViaBridge,
+  fetchPlanningIcsViaBridge,
+  pingExtensionBridge,
+  pullExtensionSnapshot,
+  requestBoostcampSyncViaBridge,
+} from '@/lib/extensionBridge';
 import type { BulletinDraftRow } from '@/lib/bulletin';
 import type {
   AiRearrangeBackup,
   ApiSettings,
   AppView,
   AuditLogEntry,
+  BoostcampSyncPayload,
   CourseFile,
   ExamItem,
+  ExtensionBridgeStatus,
   FeatureFlags,
   GlobalAnnouncement,
   GradeSubject,
@@ -203,9 +222,21 @@ interface AppStore extends PersistedData {
   simulatedRole: UserRole | null;
   simulatedOffline: boolean;
   devMobilePreview: boolean;
+  extensionStatus: ExtensionBridgeStatus;
   parserHealth: ParserHealthItem[];
 
   hydrate: () => Promise<void>;
+  refreshExtensionBridge: (autoPull?: boolean) => Promise<ExtensionBridgeStatus>;
+  ingestBoostcampSyncPayload: (payload: BoostcampSyncPayload, silent?: boolean) => Promise<{
+    addedSubjects: number;
+    addedFiles: number;
+    addedMails: number;
+    updatedEvents: number;
+  }>;
+  downloadBoostcampFileOffline: (fileId: string) => Promise<boolean>;
+  cacheAllBoostcampFilesOffline: (maxFiles?: number) => Promise<number>;
+  syncPlanningOmnesFromUrl: (rawUrl?: string) => Promise<boolean>;
+  syncMailsFromSources: () => Promise<number>;
   setTheme: (t: ThemeMode) => void;
   toggleTheme: () => void;
   setView: (v: AppView) => void;
@@ -405,6 +436,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   simulatedRole: null,
   simulatedOffline: false,
   devMobilePreview: false,
+  extensionStatus: EMPTY_BRIDGE_STATUS,
 
   // ZERO FAKE DATA BY DEFAULT for real users
   profile: EMPTY_PROFILE,
@@ -533,10 +565,264 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   triggerSync: () => {
-    get().runBoostcampSyncFromHome();
+    void get().runBoostcampSyncFromHome();
   },
 
-  runBoostcampSyncFromHome: () => {
+  refreshExtensionBridge: async (autoPull = true) => {
+    const status = await pingExtensionBridge();
+    set((s) => ({
+      extensionStatus: status,
+      parserHealth: s.parserHealth.map((item) => {
+        if (item.id === 'ph-bc') {
+          return status.connected
+            ? {
+                ...item,
+                status: 'ok',
+                rate: 100,
+                detail: `Extension Chrome v${status.version} connectée · ${status.cachedCoursesCount} cours en cache`,
+              }
+            : {
+                ...item,
+                status: 'degraded',
+                rate: 0,
+                detail: 'Extension Chrome PC non détectée — import PDF local actif',
+              };
+        }
+        return item;
+      }),
+    }));
+
+    if (autoPull && status.connected && !get().demoMode && (status.cachedCoursesCount > 0 || status.cachedAnnouncementsCount > 0)) {
+      const pulled = await pullExtensionSnapshot();
+      if (pulled.ok && pulled.payload) {
+        await get().ingestBoostcampSyncPayload(pulled.payload, true);
+      }
+    }
+    return status;
+  },
+
+  ingestBoostcampSyncPayload: async (payload, silent = false) => {
+    const state = get();
+    const rec = reconcileBoostcampCourses(payload.courses || [], state.subjects, state.files, state.academicYear);
+    const incomingMessages = [...(payload.announcements || []), ...(payload.outlookMails || [])];
+    const mailRes = ingestMessagesAndApplyScheduleDiffs(
+      incomingMessages,
+      state.mails,
+      state.schedule,
+      rec.subjects
+    );
+
+    const nowTime = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const nextGrades = [...state.grades];
+    for (const s of rec.subjects) {
+      if (!nextGrades.some((g) => g.subjectId === s.id)) {
+        nextGrades.push({ subjectId: s.id, coef: s.coef, items: [] });
+      }
+    }
+
+    let nextProfile = state.profile;
+    const detectedTd = payload.detectedTdGroup?.trim() || null;
+    if (detectedTd && !state.profile.tdVerified) {
+      nextProfile = {
+        ...state.profile,
+        tdGroup: detectedTd,
+        tdVerified: true,
+      };
+      if (state.cloudUserId) {
+        void lockVerifiedTdCloud(detectedTd);
+      }
+    }
+
+    set({
+      subjects: rec.subjects,
+      files: rec.files,
+      grades: nextGrades,
+      mails: mailRes.mails,
+      schedule: mailRes.schedule,
+      profile: nextProfile,
+      boostcampSynced: rec.subjects.length > 0 || state.boostcampSynced,
+      lastSyncLabel: `Aujourd’hui · ${nowTime}`,
+      syncStatusText: `${rec.subjects.length} matière(s) · ${rec.files.length} support(s) enregistrés dans le site`,
+    });
+    persist(get());
+
+    if (!silent) {
+      const parts: string[] = [];
+      if (rec.addedSubjects > 0) parts.push(`+${rec.addedSubjects} matière(s)`);
+      if (rec.addedFiles > 0) parts.push(`+${rec.addedFiles} fichier(s)`);
+      if (mailRes.addedMails > 0) parts.push(`+${mailRes.addedMails} mail(s)`);
+      if (mailRes.updatedEvents > 0) parts.push(`${mailRes.updatedEvents} cours EDT mis à jour`);
+      if (payload.migratedFromV5) parts.push('migration v5 → v6');
+      get().showToast(
+        parts.length > 0
+          ? `Boostcamp synchronisé : ${parts.join(' · ')}`
+          : `Boostcamp à jour (${rec.subjects.length} matières, ${rec.files.length} supports)`
+      );
+    }
+
+    return {
+      addedSubjects: rec.addedSubjects,
+      addedFiles: rec.addedFiles,
+      addedMails: mailRes.addedMails,
+      updatedEvents: mailRes.updatedEvents,
+    };
+  },
+
+  downloadBoostcampFileOffline: async (fileId) => {
+    const file = get().files.find((f) => f.id === fileId);
+    if (!file || !file.sourceUrl) return false;
+    if (file.hasBinaryBlob) return true;
+
+    const fetched = await fetchBoostcampBinaryViaBridge(file.sourceUrl);
+    if (!fetched.ok || !fetched.blob) {
+      get().showToast(fetched.error || 'Téléchargement Boostcamp impossible (vérifie ta session Boostcamp).');
+      return false;
+    }
+
+    const blob = fetched.blob;
+    const isPdf = fetched.isPdf || file.ext === 'PDF';
+    let pages = file.pages;
+    let contentPages = file.contentPages;
+
+    if (isPdf) {
+      try {
+        const extracted = await extractPdfPages(blob);
+        pages = extracted.pageCount;
+        contentPages = extracted.pages;
+      } catch {
+        pages = Math.max(1, pages);
+      }
+    }
+
+    await saveFileBlob({
+      fileId: file.id,
+      mimeType: fetched.mimeType || blob.type || 'application/octet-stream',
+      fileName: fetched.fileName || file.title,
+      blob,
+      academicYear: file.academicYear || get().academicYear,
+    });
+
+    set((s) => ({
+      files: s.files.map((f) =>
+        f.id === file.id
+          ? {
+              ...f,
+              mimeType: fetched.mimeType || blob.type,
+              sizeLabel: formatBytesLabel(blob.size),
+              pages,
+              offline: true,
+              hasBinaryBlob: true,
+              contentPages,
+            }
+          : f
+      ),
+    }));
+    persist(get());
+    return true;
+  },
+
+  cacheAllBoostcampFilesOffline: async (maxFiles = 20) => {
+    const pending = get()
+      .files.filter((f) => Boolean(f.sourceUrl) && !f.hasBinaryBlob)
+      .slice(0, maxFiles);
+    if (pending.length === 0) {
+      get().showToast('Tous tes fichiers Boostcamp sont déjà enregistrés hors ligne dans le site.');
+      return 0;
+    }
+
+    set({ syncing: true, syncProgress: 10, syncStatusText: `Mise en cache hors ligne (0/${pending.length})…` });
+    let saved = 0;
+    for (let i = 0; i < pending.length; i += 1) {
+      const f = pending[i];
+      set({
+        syncProgress: Math.round(((i + 1) / pending.length) * 100),
+        syncStatusText: `Enregistrement dans le site (${i + 1}/${pending.length}) : ${f.title}`,
+      });
+      const ok = await get().downloadBoostcampFileOffline(f.id);
+      if (ok) saved += 1;
+    }
+
+    set({
+      syncing: false,
+      syncProgress: 100,
+      syncStatusText: `${saved} fichier(s) enregistrés définitivement dans le site (IndexedDB)`,
+    });
+    get().showToast(`${saved} fichier(s) enregistrés hors ligne — lisibles même extension fermée`);
+    setTimeout(() => set({ syncProgress: null }), 1400);
+    return saved;
+  },
+
+  syncPlanningOmnesFromUrl: async (rawUrl) => {
+    const url = (rawUrl ?? get().storageSettings.personalPlanningUrl ?? '').trim();
+    if (!url) {
+      get().showToast('Colle ton URL personnelle Planning Omnes ou importe un fichier .ics.');
+      return false;
+    }
+    if (!isAllowedPlanningUrl(url)) {
+      get().showToast('URL invalide : utilise une URL HTTPS Omnes Education (planning-paris.omneseducation.com).');
+      return false;
+    }
+
+    get().updateStorageSettings({ personalPlanningUrl: url });
+    const res = await fetchPlanningIcsViaBridge(url);
+    if (!res.ok || !res.icsText) {
+      get().showToast(res.error || 'Synchronisation Planning Omnes indisponible (importe ton fichier .ics en secours).');
+      return false;
+    }
+
+    const imported = get().importIcsSchedule(res.icsText);
+    // Re-apply existing mail schedule diffs onto freshly synced schedule
+    const diffed = ingestMessagesAndApplyScheduleDiffs([], get().mails, get().schedule, get().subjects);
+    set({ mails: diffed.mails, schedule: diffed.schedule });
+    persist(get());
+    return imported.count > 0;
+  },
+
+  syncMailsFromSources: async () => {
+    const incoming: Array<{
+      id?: string;
+      sender: string;
+      subject: string;
+      body: string;
+      source: 'Boostcamp' | 'Outlook';
+      at?: string;
+      courseTitle?: string;
+    }> = [];
+
+    const graphRes = await fetchOutlookGraphMails(get().microsoftProviderToken);
+    if (graphRes.ok) {
+      incoming.push(...graphRes.messages);
+    }
+
+    const extStatus = await get().refreshExtensionBridge(false);
+    if (extStatus.connected) {
+      const pulled = await pullExtensionSnapshot();
+      if (pulled.ok && pulled.payload) {
+        if (pulled.payload.announcements?.length) incoming.push(...pulled.payload.announcements);
+        if (pulled.payload.outlookMails?.length) incoming.push(...pulled.payload.outlookMails);
+      }
+    }
+
+    if (incoming.length === 0) {
+      get().showToast(
+        extStatus.connected
+          ? 'Aucun nouveau mail détecté (ouvre Outlook Web ou Boostcamp dans Chrome pour capturer tes messages).'
+          : graphRes.reason || 'Installe l’extension Chrome PC ou connecte Microsoft Entra ID pour synchroniser tes mails.'
+      );
+      return 0;
+    }
+
+    const res = ingestMessagesAndApplyScheduleDiffs(incoming, get().mails, get().schedule, get().subjects);
+    set({ mails: res.mails, schedule: res.schedule });
+    persist(get());
+    get().showToast(
+      `Boîte mail synchronisée : ${res.addedMails} nouveau(x) message(s)` +
+        (res.updatedEvents > 0 ? ` · ${res.updatedEvents} cours EDT mis à jour` : '')
+    );
+    return res.addedMails;
+  },
+
+  runBoostcampSyncFromHome: async () => {
     if (get().simulatedOffline) {
       get().showToast('Mode hors ligne actif — lecture depuis le cache local');
       return;
@@ -545,46 +831,81 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     set({
       syncing: true,
-      syncProgress: 12,
-      syncStatusText: 'Vérification du pont Extension Chrome BetterBoostcamp…',
+      syncProgress: 8,
+      syncStatusText: 'Détection du pont Extension Chrome BetterBoostcamp v6…',
     });
 
-    const isExtensionEnv = typeof window !== 'undefined' && window.location.protocol === 'chrome-extension:';
+    const bridge = await get().refreshExtensionBridge(false);
 
-    setTimeout(() => {
+    if (!bridge.connected) {
+      const hasCourses = get().files.length > 0 || get().subjects.length > 0;
+      const nowTime = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      if (get().demoMode) {
+        set({
+          syncing: false,
+          syncProgress: 100,
+          boostcampSynced: true,
+          syncStatusText: `Mode Démo actif (${get().subjects.length} matières, ${get().files.length} supports)`,
+          lastSyncLabel: `Aujourd’hui · ${nowTime}`,
+        });
+        setTimeout(() => set({ syncProgress: null }), 1000);
+        return;
+      }
+
       set({
-        syncProgress: 52,
-        syncStatusText: isExtensionEnv
-          ? 'Lecture de la session Omnes Education / Boostcamp…'
-          : 'Recherche de l’extension PC BetterBoostcamp sur cet ordinateur…',
+        syncing: false,
+        syncProgress: null,
+        syncStatusText: hasCourses
+          ? 'Extension Chrome PC non détectée — tes cours déjà enregistrés dans le site restent accessibles hors ligne.'
+          : 'Extension Chrome v6 non détectée sur cet appareil. Charge l’extension dans Chrome (chrome://extensions) ou importe tes PDF manuellement.',
       });
+      get().showToast('Extension Chrome PC requise pour aspirer Boostcamp (ou importe tes PDF localement)');
+      return;
+    }
 
-      setTimeout(() => {
-        const hasCourses = get().files.length > 0 || get().subjects.length > 0;
-        const nowTime = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    set({
+      syncProgress: 20,
+      syncStatusText: `Extension v${bridge.version} connectée — aspiration des cours Boostcamp & groupe TD…`,
+    });
 
-        if (get().demoMode || hasCourses) {
-          set({
-            syncing: false,
-            syncProgress: 100,
-            boostcampSynced: true,
-            syncStatusText: `Synchronisé (${get().subjects.length} matière(s), ${get().files.length} support(s))`,
-            lastSyncLabel: `Aujourd’hui · ${nowTime}`,
-          });
-          persist(get());
-          get().showToast('Synchronisation Boostcamp à jour');
-          setTimeout(() => set({ syncProgress: null }), 1200);
-        } else {
-          set({
-            syncing: false,
-            syncProgress: null,
-            syncStatusText:
-              'Extension Chrome PC non détectée (pont Boostcamp livré en Lot 3) — tu peux déjà importer tes PDF et ton EDT (.ics) localement.',
-          });
-          get().showToast('Pont Extension Boostcamp requis sur PC (ou importe tes PDF localement)');
-        }
-      }, 650);
-    }, 550);
+    const syncRes = await requestBoostcampSyncViaBridge({ openTabIfMissing: true });
+    if (!syncRes.ok || !syncRes.payload) {
+      // Fallback: ingest whatever was already cached in chrome.storage.local (including v5 migration)
+      const fallback = await pullExtensionSnapshot();
+      if (fallback.ok && fallback.payload && fallback.payload.courses.length > 0) {
+        await get().ingestBoostcampSyncPayload(fallback.payload, false);
+        set({ syncing: false, syncProgress: 100 });
+        setTimeout(() => set({ syncProgress: null }), 1200);
+        return;
+      }
+      set({
+        syncing: false,
+        syncProgress: null,
+        syncStatusText:
+          syncRes.error || 'Connecte-toi sur boostcamp.omneseducation.com dans Chrome puis relance la synchronisation.',
+      });
+      get().showToast(syncRes.error || 'Connecte-toi d’abord sur Boostcamp dans Chrome');
+      return;
+    }
+
+    await get().ingestBoostcampSyncPayload(syncRes.payload, false);
+
+    // Pre-cache up to 6 Boostcamp files immediately into IndexedDB so courses work even when extension is closed
+    const toPreCache = get()
+      .files.filter((f) => Boolean(f.sourceUrl) && !f.hasBinaryBlob && f.ext === 'PDF')
+      .slice(0, 6);
+    if (toPreCache.length > 0) {
+      for (let i = 0; i < toPreCache.length; i += 1) {
+        set({
+          syncProgress: 75 + Math.round(((i + 1) / toPreCache.length) * 25),
+          syncStatusText: `Stockage PDF dans le site (${i + 1}/${toPreCache.length}) : ${toPreCache[i].title}`,
+        });
+        await get().downloadBoostcampFileOffline(toPreCache[i].id);
+      }
+    }
+
+    set({ syncing: false, syncProgress: 100 });
+    setTimeout(() => set({ syncProgress: null }), 1200);
   },
 
   openMail: (mailId) => {
@@ -606,6 +927,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
       ? page
       : (f?.contentPages[0]?.page ?? Math.max(1, page));
     set({ activePdfModal: { fileId, page: targetPage } });
+    // If this file was indexed from Boostcamp without its binary yet and extension is connected, fetch & cache it permanently into IndexedDB!
+    if (f?.sourceUrl && !f.hasBinaryBlob && get().extensionStatus.connected) {
+      void get().downloadBoostcampFileOffline(fileId);
+    }
   },
 
   closePdfReader: () => set({ activePdfModal: null }),
@@ -768,9 +1093,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
   importIcsSchedule: (icsText) => {
     const parsed = parseIcsText(icsText);
     const events = convertIcsToScheduleEvents(parsed.events, get().subjects);
-    set({ schedule: events });
+    const diffed = ingestMessagesAndApplyScheduleDiffs([], get().mails, events, get().subjects);
+    set({ schedule: diffed.schedule, mails: diffed.mails });
     persist(get());
-    get().showToast(`${events.length} séance(s) importée(s) depuis Pronote (.ics)`);
+    get().showToast(
+      `${events.length} séance(s) importée(s) depuis Planning Omnes (.ics)` +
+        (diffed.updatedEvents > 0 ? ` · ${diffed.updatedEvents} alerte(s) mail appliquée(s)` : '')
+    );
     return { count: events.length, warnings: parsed.warnings };
   },
 

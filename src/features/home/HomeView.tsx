@@ -246,9 +246,9 @@ export function HomeView({ isMobileMode = false }: HomeViewProps) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <Calendar className="ic" style={{ color: 'var(--brand)' }} />
                 <div>
-                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Connecter ton Emploi du temps (Pronote)</div>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Connecter ton Emploi du temps (Planning Omnes)</div>
                   <div className="dim" style={{ fontSize: 12.5 }}>
-                    Importe ton fichier <span className="mono">.ics</span> Pronote pour voir tes cours du jour et exporter ton EDT corrigé.
+                    Importe ton fichier <span className="mono">.ics</span> depuis Planning Omnes ou synchronise via l’extension pour voir tes cours du jour.
                   </div>
                 </div>
               </div>
@@ -325,7 +325,7 @@ export function HomeView({ isMobileMode = false }: HomeViewProps) {
           {todayEv.length === 0 ? (
             <div className="dim" style={{ padding: '10px 0', fontSize: 13 }}>
               {schedule.length === 0
-                ? 'Emploi du temps non connecté (importe ton fichier Pronote .ics).'
+                ? 'Emploi du temps non connecté (importe ton flux .ics depuis Planning Omnes).'
                 : 'Aucun cours prévu aujourd’hui.'}
             </div>
           ) : (

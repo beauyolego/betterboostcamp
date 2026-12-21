@@ -48,6 +48,8 @@ export interface Subject {
   academicYear?: string;
   teachers?: string[];
   pedagogicalProfile?: 'sciences' | 'code' | 'theory';
+  boostcampCourseId?: string;
+  boostcampUrl?: string;
   coef: number;
 }
 
@@ -69,6 +71,8 @@ export interface CourseFile {
   lastPage: number;
   offline: boolean;
   hasBinaryBlob?: boolean;
+  sourceUrl?: string;
+  boostcampId?: string;
   academicYear?: string;
   isNew?: boolean;
   folder: string;
@@ -297,4 +301,57 @@ export interface MobileStorageSettings {
   pwaCachedFileIds: string[];
   qrReceivedFileIds: string[];
   lastOneDriveSync: string | null;
+  personalPlanningUrl?: string;
+}
+
+export interface ExtensionBridgeStatus {
+  connected: boolean;
+  mode: 'none' | 'web-bridge' | 'extension-page';
+  version: string;
+  cachedCoursesCount: number;
+  cachedFilesCount: number;
+  cachedAnnouncementsCount: number;
+  detectedTdGroup: string | null;
+  legacyV5CoursesCount: number;
+  lastBoostcampSyncAt: string | null;
+}
+
+export interface BoostcampResourceRaw {
+  title: string;
+  url: string;
+  id?: string;
+  kind?: 'file' | 'resource' | 'folder';
+  filename?: string;
+  section?: string;
+  type?: string;
+}
+
+export interface BoostcampCourseRaw {
+  id: string;
+  title: string;
+  url: string;
+  space?: 'cours' | 'toolbox' | 'catalogue' | 'page';
+  parentId?: string;
+  teachers?: string[];
+  resources: BoostcampResourceRaw[];
+  updated?: number;
+}
+
+export interface RawExternalMessage {
+  id?: string;
+  sender: string;
+  subject: string;
+  body: string;
+  source: 'Boostcamp' | 'Outlook';
+  at?: string;
+  courseTitle?: string;
+}
+
+export interface BoostcampSyncPayload {
+  syncedAt: string;
+  courses: BoostcampCourseRaw[];
+  announcements?: RawExternalMessage[];
+  outlookMails?: RawExternalMessage[];
+  detectedTdGroup?: string | null;
+  migratedFromV5?: boolean;
 }

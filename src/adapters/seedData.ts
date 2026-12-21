@@ -588,7 +588,7 @@ export const INITIAL_TD_REQUESTS: TdChangeRequest[] = [
 
 export const INITIAL_PARSER_HEALTH: ParserHealthItem[] = [
   { id: 'ph-bc', name: 'Boostcamp (cours & profil TD)', rate: 99.4, status: 'ok', detail: 'Sélecteurs #region-main & /user/profile.php valides' },
-  { id: 'ph-pr', name: 'Pronote Campus (iCal EDT)', rate: 100, status: 'ok', detail: 'Flux ICS synchronisé sans erreur' },
+  { id: 'ph-pr', name: 'Planning Omnes (iCal EDT)', rate: 100, status: 'ok', detail: 'Flux planning-paris.omneseducation.com synchronisé' },
   { id: 'ph-ol', name: 'Outlook / Microsoft Graph', rate: 96.2, status: 'ok', detail: 'Test consentement Entra ID en attente DSI' },
   { id: 'ph-gl', name: 'Glyps (cotisations & badges Assos)', rate: 0, status: 'offline', detail: 'Connecteur non activé — en attente repérage DOM' },
 ];

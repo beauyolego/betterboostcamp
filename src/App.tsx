@@ -20,6 +20,8 @@ import { SettingsView } from '@/features/settings/SettingsView';
 import { AdminView, DevView } from '@/features/admin/AdminDevViews';
 import { MobilePreLogin } from '@/features/mobile/MobilePreLogin';
 import { decodeTransferToken } from '@/lib/mobileTransfer';
+import { subscribeExtensionBridgeEvents } from '@/lib/extensionBridge';
+import type { BoostcampSyncPayload } from '@/lib/types';
 import { LandingPage } from '@/pages/LandingPage';
 import { PrivacyPage } from '@/pages/PrivacyPage';
 import { SupportPublicPage } from '@/pages/SupportPublicPage';
@@ -55,6 +57,8 @@ function parseHashRoute(): PublicRoute {
 
 export function App() {
   const hydrate = useAppStore((s) => s.hydrate);
+  const refreshExtensionBridge = useAppStore((s) => s.refreshExtensionBridge);
+  const ingestBoostcampSyncPayload = useAppStore((s) => s.ingestBoostcampSyncPayload);
   const view = useAppStore((s) => s.view);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const activeQcm = useAppStore((s) => s.activeQcm);
@@ -76,8 +80,30 @@ export function App() {
   );
 
   useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
+    void hydrate().then(() => {
+      void refreshExtensionBridge(true);
+    });
+  }, [hydrate, refreshExtensionBridge]);
+
+  useEffect(() => {
+    const unsub = subscribeExtensionBridgeEvents((ev) => {
+      if (ev.type === 'BB_EXT_READY') {
+        void refreshExtensionBridge(true);
+      } else if (ev.type === 'BB_BRIDGE_PROGRESS' && ev.payload && typeof ev.payload === 'object') {
+        const p = ev.payload as { percent?: number; message?: string };
+        useAppStore.setState({
+          syncing: true,
+          syncProgress: typeof p.percent === 'number' ? p.percent : null,
+          syncStatusText: typeof p.message === 'string' ? p.message : '',
+        });
+      } else if (ev.type === 'BB_BRIDGE_PUSH_SNAPSHOT' && ev.payload && typeof ev.payload === 'object') {
+        if (!useAppStore.getState().demoMode) {
+          void ingestBoostcampSyncPayload(ev.payload as BoostcampSyncPayload, true);
+        }
+      }
+    });
+    return unsub;
+  }, [refreshExtensionBridge, ingestBoostcampSyncPayload]);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 900px)');

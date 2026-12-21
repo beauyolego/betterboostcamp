@@ -317,7 +317,12 @@ export function Sidebar({ isMobileMode }: SidebarProps) {
             <div className="pop-pad">
               {[
                 { name: 'Boostcamp (Omnes)', url: 'https://boostcamp.omneseducation.com/' },
-                { name: 'Pronote Campus', url: 'https://campus.ece.fr/' },
+                {
+                  name: 'Planning Omnes',
+                  url:
+                    useAppStore.getState().storageSettings.personalPlanningUrl?.trim() ||
+                    'https://planning-paris.omneseducation.com/etudiant',
+                },
                 { name: 'Outlook Web', url: 'https://outlook.office.com/' },
                 { name: 'Projets ECE', url: 'https://projets-ece.fr/' },
                 { name: 'Glyps (Assos ECE)', url: 'https://ece.glyps.fr/portal/home' },
