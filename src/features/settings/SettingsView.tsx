@@ -235,7 +235,7 @@ export function SettingsView({ isMobileMode = false }: SettingsViewProps) {
   };
 
   return (
-    <div className="page-wrap">
+    <div className="page-wrap centered">
       <header className="page-head">
         <div className="page-head-left">
           <h1 className="page-h1">Paramètres</h1>
@@ -258,8 +258,8 @@ export function SettingsView({ isMobileMode = false }: SettingsViewProps) {
       </header>
 
       {subTab === 'general' ? (
-        <div className="equal-col">
-          {/* Colonne gauche : Thème (mobile), Compte vérifié, Portails, Sauvegarde & RGPD */}
+        <div className="editorial-stack">
+          {/* Flux vertical centré façon ChatGPT */}
           <div className="col-stack" style={{ gap: 24 }}>
             {/* Sur mobile, le réglage Clair / Sombre est déplacé ici (v2.11) */}
             {isMobileMode && (
@@ -650,7 +650,7 @@ export function SettingsView({ isMobileMode = false }: SettingsViewProps) {
         </div>
       ) : (
         /* ================= SOUS-ONGLET STOCKAGE & PARTAGE MOBILE ================= */
-        <div className="equal-col">
+        <div className="editorial-stack">
           <div className="col-stack" style={{ gap: 24 }}>
             <section className="panel">
               <div className="panel-head">

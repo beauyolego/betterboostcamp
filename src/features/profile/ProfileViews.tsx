@@ -19,7 +19,7 @@ export function ProfileView() {
   };
 
   return (
-    <div className="page-wrap">
+    <div className="page-wrap centered">
       <header className="page-head">
         <div className="page-head-left">
           <h1 className="page-h1">Mon profil</h1>
@@ -37,7 +37,7 @@ export function ProfileView() {
         </a>
       </header>
 
-      <div className="equal-col">
+      <div className="editorial-stack">
         {/* Live Member Card Preview */}
         <div className="panel">
           <div
@@ -193,7 +193,7 @@ export function SyncView({ isMobileMode = false }: { isMobileMode?: boolean }) {
   const offlineCount = files.filter((f) => f.offline).length;
 
   return (
-    <div className="page-wrap">
+    <div className="page-wrap centered">
       <header className="page-head">
         <div className="page-head-left">
           <h1 className="page-h1">Synchronisation</h1>
@@ -220,7 +220,7 @@ export function SyncView({ isMobileMode = false }: { isMobileMode?: boolean }) {
         </div>
       )}
 
-      <div className="equal-col">
+      <div className="editorial-stack">
         <div className="panel">
           <div className="panel-head">
             <span style={{ fontWeight: 600 }}>Sources connectées</span>

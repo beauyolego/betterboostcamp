@@ -256,7 +256,7 @@ export function CalendarView({ isMobileMode = false }: CalendarViewProps) {
 
   // ======================== DESKTOP 5-DAY VIEW ========================
   return (
-    <div className="page-wrap">
+    <div className="page-wrap wide">
       <header className="page-head">
         <div className="page-head-left">
           <h1 className="page-h1">Emploi du temps</h1>

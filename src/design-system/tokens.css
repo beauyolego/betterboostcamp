@@ -11,14 +11,15 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-  /* Light — Crisp ChatGPT White + Deep Signal Emerald */
+  /* Light — Crisp ChatGPT White + Soft Grey Sidebar + White Active Tab */
   --bg: #ffffff;
-  --sidebar: #f7f8f7;
-  --recessed: #f2f4f3;
+  --sidebar: #f4f6f5;
+  --recessed: #f4f6f5;
   --surface: #ffffff;
-  --surface-hi: #f5f7f6;
+  --surface-hi: #f7f9f8;
   --hover: rgba(15, 22, 18, 0.045);
-  --active-nav: rgba(15, 22, 18, 0.065);
+  --active-nav: #ffffff;
+  --active-nav-shadow: 0 1px 2px rgba(15, 22, 18, 0.08), inset 0 0 0 1px rgba(15, 22, 18, 0.06);
   --overlay: rgba(8, 14, 11, 0.44);
 
   --text: #111614;
@@ -51,23 +52,24 @@
 }
 
 html[data-theme="dark"] {
-  /* Dark — Breathable ChatGPT Carbon + Signal Emerald */
-  --bg: #0c0f10;
-  --sidebar: #07090a;
-  --recessed: #121719;
-  --surface: #141a1c;
-  --surface-hi: #1a2225;
-  --hover: rgba(255, 255, 255, 0.05);
-  --active-nav: rgba(255, 255, 255, 0.075);
-  --overlay: rgba(0, 0, 0, 0.72);
+  /* Dark — Deep Pitch ChatGPT Black (#050607) + Slightly Lighter Sidebar (#0B0D0F) + Bold Active Tab */
+  --bg: #050607;
+  --sidebar: #0b0d0f;
+  --recessed: #0a0c0e;
+  --surface: #0c0e10;
+  --surface-hi: #121619;
+  --hover: rgba(255, 255, 255, 0.055);
+  --active-nav: #161b1e;
+  --active-nav-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --overlay: rgba(0, 0, 0, 0.78);
 
   --text: #ffffff;
-  --text-2: #a0aba6;
-  --text-dim: #6f7c76;
+  --text-2: #a8b2ad;
+  --text-dim: #6f7a75;
 
-  --line: rgba(255, 255, 255, 0.08);
+  --line: rgba(255, 255, 255, 0.075);
   --line-soft: rgba(255, 255, 255, 0.045);
-  --line-strong: rgba(255, 255, 255, 0.18);
+  --line-strong: rgba(255, 255, 255, 0.17);
 
   --brand: #00dc82;
   --brand-hover: #20f09b;
@@ -230,7 +232,12 @@ body.sb-collapsed .nav-sep { height: 10px; width: 20px; border-top: 1px solid va
   transition: background var(--t), color var(--t);
 }
 .nav-btn:hover { background: var(--hover); color: var(--text); }
-.nav-btn.active { background: var(--active-nav); color: var(--text); font-weight: 500; }
+.nav-btn.active {
+  background: var(--active-nav);
+  box-shadow: var(--active-nav-shadow);
+  color: var(--text);
+  font-weight: 600;
+}
 .nav-btn.active .ic { color: var(--brand); }
 .nav-btn .lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-num { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
@@ -312,7 +319,9 @@ body.sb-collapsed .sb-user-meta { display: none; }
   display: none; align-items: center; justify-content: space-between;
   padding: 12px 16px; border-bottom: 1px solid var(--line-soft); background: var(--sidebar);
 }
-.page-wrap { padding: 34px 48px 68px; max-width: 1320px; margin: 0 auto; width: 100%; }
+.page-wrap { padding: 38px 48px 72px; max-width: 1120px; margin: 0 auto; width: 100%; }
+.page-wrap.centered { max-width: 780px; padding-left: 36px; padding-right: 36px; }
+.page-wrap.wide { max-width: 1320px; }
 .page-head {
   display: flex; align-items: flex-end; justify-content: space-between;
   gap: 20px; margin-bottom: 28px; flex-wrap: wrap;
@@ -480,50 +489,61 @@ body.sb-collapsed .sb-user-meta { display: none; }
 .toolbar-grp { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* ==========================================================================
-   1. ACCUEIL — Option A : Tableau de bord symétrique 2×2 homogène
+   1. ACCUEIL — Flux vertical centré façon ChatGPT (sans encadrés gris)
    ========================================================================== */
 .exam-inline { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--text-2); }
 .exam-inline button { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); transition: color var(--t); }
 .exam-inline button:hover { color: var(--brand); }
 .exam-inline strong { color: var(--text); font-weight: 500; }
 
-.home-resume-row {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
-  margin-bottom: 18px;
-}
-.resume-tile {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 13px 18px; border-radius: 14px;
-  background: var(--recessed); box-shadow: inset 0 0 0 1px var(--line-soft);
-  text-align: left; transition: background var(--t), box-shadow var(--t);
-}
-.resume-tile:hover { background: var(--surface-hi); box-shadow: inset 0 0 0 1px var(--line); }
-
-.home-bento-2x2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-  align-items: stretch;
-}
-.home-tile {
-  background: var(--recessed);
-  border-radius: 16px;
-  box-shadow: inset 0 0 0 1px var(--line-soft);
-  padding: 20px 22px;
+.home-flow {
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  gap: 40px;
 }
-.home-tile .sec-head {
-  padding-bottom: 12px;
-  margin-bottom: 8px;
+.home-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.home-section .sec-head {
+  padding-bottom: 10px;
+  margin-bottom: 6px;
   border-bottom: 1px solid var(--line-soft);
 }
-.home-tile-body {
-  display: flex; flex-direction: column; gap: 2px; flex: 1;
+.home-resume-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
+.resume-row-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 11px 12px; margin: 0 -12px; border-radius: 12px;
+  background: transparent; text-align: left; width: calc(100% + 24px);
+  transition: background var(--t);
+}
+.resume-row-btn:hover { background: var(--hover); }
+
 .tl-time { width: 88px; font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); flex-shrink: 0; }
 .tl-time.now { color: var(--brand); font-weight: 500; }
+
+/* Editorial vertical stack for Settings / Admin / Dev / Profile (ChatGPT style) */
+.editorial-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+.editorial-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.editorial-section:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
 
 /* ==========================================================================
    Profile, Badges (Glyps Locked), API Cards, Roles

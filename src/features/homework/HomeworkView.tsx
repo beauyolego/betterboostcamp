@@ -35,7 +35,7 @@ export function HomeworkView() {
   };
 
   return (
-    <div className="page-wrap">
+    <div className="page-wrap centered">
       <header className="page-head">
         <div className="page-head-left">
           <h1 className="page-h1">Devoirs</h1>

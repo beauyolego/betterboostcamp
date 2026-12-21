@@ -69,8 +69,8 @@ export function HomeView({ isMobileMode = false }: HomeViewProps) {
   const needsSyncBanner = !hasAnyCourse || !boostcampSynced || syncing || syncProgress !== null;
 
   return (
-    <div className="page-wrap">
-      <header className="page-head">
+    <div className="page-wrap centered">
+      <header className="page-head" style={{ marginBottom: 34 }}>
         <div className="page-head-left">
           <h1 className="page-h1">{todayLabel}</h1>
           {exams.length > 0 ? (
@@ -88,7 +88,9 @@ export function HomeView({ isMobileMode = false }: HomeViewProps) {
             </div>
           ) : (
             <span className="dim" style={{ fontSize: 13 }}>
-              {hasAnyCourse ? 'Aucun examen programmé · Ajoute tes partiels depuis Emploi du temps' : 'Espace vierge prêt pour ta première synchronisation'}
+              {hasAnyCourse
+                ? 'Aucun examen programmé · Ajoute tes partiels depuis Emploi du temps'
+                : 'Espace vierge prêt pour ta première synchronisation'}
             </span>
           )}
         </div>
@@ -168,290 +170,271 @@ export function HomeView({ isMobileMode = false }: HomeViewProps) {
         </div>
       </header>
 
-      {/* Bandeau & barre de synchronisation Boostcamp (1er usage ou synchro en cours) */}
-      {needsSyncBanner && (
-        <section className="home-sync-card" aria-label="Synchronisation Boostcamp">
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
-            <div style={{ flex: 1, minWidth: 220 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14.5, fontWeight: 600 }}>
-                {isMobileMode ? (
-                  <Laptop className="ic-sm" style={{ color: 'var(--brand)' }} />
-                ) : (
-                  <RefreshCw className="ic-sm" style={{ color: 'var(--brand)' }} />
-                )}
-                <span>
+      <div className="home-flow">
+        {/* Bandeau & barre de synchronisation Boostcamp (1er usage ou synchro en cours) */}
+        {needsSyncBanner && (
+          <section className="home-sync-card" style={{ marginBottom: 0 }} aria-label="Synchronisation Boostcamp">
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14.5, fontWeight: 600 }}>
+                  {isMobileMode ? (
+                    <Laptop className="ic-sm" style={{ color: 'var(--brand)' }} />
+                  ) : (
+                    <RefreshCw className="ic-sm" style={{ color: 'var(--brand)' }} />
+                  )}
+                  <span>
+                    {isMobileMode
+                      ? 'Synchronisation Boostcamp disponible uniquement sur PC'
+                      : hasAnyCourse
+                        ? 'Synchronisation Boostcamp'
+                        : 'Aucun cours synchronisé pour le moment'}
+                  </span>
+                </div>
+                <p className="muted" style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.55 }}>
                   {isMobileMode
-                    ? 'Synchronisation Boostcamp disponible uniquement sur PC'
+                    ? 'La récupération initiale des cours Boostcamp se fait depuis ton ordinateur via l’extension Chrome BetterBoostcamp. Une fois synchronisés sur PC, tes cours apparaissent ici sur ton téléphone avec le même compte.'
+                    : syncStatusText ||
+                      'Lance la synchronisation depuis ton ordinateur pour aspirer tes cours, dossiers et fichiers Boostcamp et les enregistrer dans le site.'}
+                </p>
+              </div>
+
+              {!isMobileMode && (
+                <div className="toolbar-grp">
+                  <button
+                    type="button"
+                    className="btn btn-brand btn-sm"
+                    disabled={syncing}
+                    onClick={runBoostcampSyncFromHome}
+                  >
+                    <RefreshCw className="ic-sm" /> {syncing ? 'Synchro…' : 'Synchroniser'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload className="ic-sm" /> Importer des PDF
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div style={{ marginTop: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 6 }}>
+                <span className="dim">
+                  {syncing
+                    ? syncStatusText
                     : hasAnyCourse
-                      ? 'Synchronisation Boostcamp'
-                      : 'Aucun cours synchronisé pour le moment'}
+                      ? `${subjects.length} matière(s) · ${files.length} support(s) enregistrés`
+                      : isMobileMode
+                        ? 'En attente d’une première synchro depuis un PC'
+                        : 'Prêt pour la synchronisation Boostcamp'}
                 </span>
+                <span className="mono dim">{syncProgress !== null ? `${syncProgress}%` : hasAnyCourse ? '100%' : '0%'}</span>
               </div>
-              <p className="muted" style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.55 }}>
-                {isMobileMode
-                  ? 'La récupération initiale des cours Boostcamp se fait depuis ton ordinateur via l’extension Chrome BetterBoostcamp. Une fois synchronisés sur PC, tes cours apparaissent ici sur ton téléphone avec le même compte.'
-                  : syncStatusText ||
-                    'Lance la synchronisation depuis ton ordinateur pour aspirer tes cours, dossiers et fichiers Boostcamp et les enregistrer dans le site.'}
-              </p>
+              <div className="bar" style={{ height: 5 }}>
+                <i style={{ width: `${syncProgress ?? (hasAnyCourse ? 100 : 0)}%`, transition: 'width 260ms ease' }} />
+              </div>
             </div>
+          </section>
+        )}
 
-            {!isMobileMode && (
-              <div className="toolbar-grp">
+        {/* Une fois synchronisé mais EDT pas encore connecté */}
+        {hasAnyCourse && schedule.length === 0 && (
+          <section className="home-sync-card" style={{ marginBottom: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Calendar className="ic" style={{ color: 'var(--brand)' }} />
+                <div>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Connecter ton Emploi du temps (Pronote)</div>
+                  <div className="dim" style={{ fontSize: 12.5 }}>
+                    Importe ton fichier <span className="mono">.ics</span> Pronote pour voir tes cours du jour et exporter ton EDT corrigé.
+                  </div>
+                </div>
+              </div>
+              <button type="button" className="btn btn-brand btn-sm" onClick={() => setView('calendar')}>
+                Connecter l’EDT →
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Reprendre (uniquement s'il y a déjà un PDF ou un pack QCM) */}
+        {(lastPdf || packs.length > 0) && (
+          <section className="home-section" aria-label="Reprendre rapidement">
+            <div className="sec-head">
+              <h2 className="sec-h2">Reprendre</h2>
+            </div>
+            <div className="home-resume-stack">
+              {lastPdf && (
                 <button
                   type="button"
-                  className="btn btn-brand btn-sm"
-                  disabled={syncing}
-                  onClick={runBoostcampSyncFromHome}
+                  className="resume-row-btn"
+                  onClick={() => openPdfReader(lastPdf.id, lastPdf.lastPage)}
                 >
-                  <RefreshCw className="ic-sm" /> {syncing ? 'Synchro…' : 'Synchroniser'}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <BookOpen className="ic" style={{ color: 'var(--brand)' }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="row-title">{lastPdf.title}</div>
+                      <div className="row-sub">
+                        <span className="sdot" style={{ ['--dot' as string]: subjById(lastPdf.subjectId)?.dot ?? 'var(--brand)' }} />
+                        <span>Reprendre la lecture · p. {lastPdf.lastPage}/{lastPdf.pages}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <span className="sec-link">Ouvrir →</span>
                 </button>
+              )}
+
+              {packs.length > 0 && (
                 <button
                   type="button"
-                  className="btn btn-sm"
-                  onClick={() => fileInputRef.current?.click()}
+                  className="resume-row-btn"
+                  onClick={() => startQcmSession(packs[0].id, 'train')}
                 >
-                  <Upload className="ic-sm" /> Importer des PDF
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <Sparkles className="ic" style={{ color: 'var(--brand)' }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="row-title">
+                        {flaggedCount > 0 ? 'Refaire mes erreurs QCM' : packs[0].title}
+                      </div>
+                      <div className="row-sub">
+                        <span>
+                          {flaggedCount > 0
+                            ? `${flaggedCount} question(s) marquée(s) « À revoir » · FSRS actif`
+                            : `${packs[0].questions.length} questions prêtes`}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <span className="sec-link">Lancer →</span>
                 </button>
-              </div>
-            )}
-          </div>
-
-          {/* Barre de progression de synchronisation sur Accueil */}
-          <div style={{ marginTop: 14 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 6 }}>
-              <span className="dim">
-                {syncing
-                  ? syncStatusText
-                  : hasAnyCourse
-                    ? `${subjects.length} matière(s) · ${files.length} support(s) enregistrés`
-                    : isMobileMode
-                      ? 'En attente d’une première synchro depuis un PC'
-                      : 'Prêt pour la synchronisation Boostcamp'}
-              </span>
-              <span className="mono dim">{syncProgress !== null ? `${syncProgress}%` : hasAnyCourse ? '100%' : '0%'}</span>
+              )}
             </div>
-            <div className="bar" style={{ height: 6 }}>
-              <i style={{ width: `${syncProgress ?? (hasAnyCourse ? 100 : 0)}%`, transition: 'width 260ms ease' }} />
-            </div>
-          </div>
-        </section>
-      )}
+          </section>
+        )}
 
-      {/* Une fois synchronisé mais EDT pas encore connecté : appel propre à connecter Pronote */}
-      {hasAnyCourse && schedule.length === 0 && (
-        <section className="home-sync-card" style={{ marginBottom: 20 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <Calendar className="ic" style={{ color: 'var(--brand)' }} />
-              <div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>Connecter ton Emploi du temps (Pronote)</div>
-                <div className="dim" style={{ fontSize: 12.5 }}>
-                  Importe ton fichier <span className="mono">.ics</span> Pronote pour voir tes cours du jour et exporter ton EDT corrigé.
-                </div>
-              </div>
-            </div>
-            <button type="button" className="btn btn-brand btn-sm" onClick={() => setView('calendar')}>
-              Connecter l’EDT →
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* Bandeau compact symétrique Reprendre (affiché seulement s'il existe du contenu à reprendre) */}
-      {(lastPdf || packs.length > 0) && (
-        <section className="home-resume-row" aria-label="Reprendre rapidement">
-          {lastPdf ? (
-            <button
-              type="button"
-              className="resume-tile"
-              onClick={() => openPdfReader(lastPdf.id, lastPdf.lastPage)}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
-                <BookOpen className="ic" style={{ color: 'var(--brand)' }} />
-                <div style={{ minWidth: 0 }}>
-                  <div className="row-title" style={{ fontSize: 13.5 }}>{lastPdf.title}</div>
-                  <div className="row-sub">
-                    <span className="sdot" style={{ ['--dot' as string]: subjById(lastPdf.subjectId)?.dot ?? 'var(--brand)' }} />
-                    <span>Reprendre la lecture · p. {lastPdf.lastPage}/{lastPdf.pages}</span>
-                  </div>
-                </div>
-              </div>
-              <span className="sec-link">Ouvrir →</span>
-            </button>
-          ) : (
-            <button type="button" className="resume-tile" onClick={() => setView('courses')}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
-                <BookOpen className="ic dim" />
-                <div style={{ minWidth: 0 }}>
-                  <div className="row-title" style={{ fontSize: 13.5 }}>Aucun cours ouvert</div>
-                  <div className="row-sub"><span>Synchronise ou importe un PDF dans Cours</span></div>
-                </div>
-              </div>
-              <span className="sec-link">Cours →</span>
-            </button>
-          )}
-
-          {packs.length > 0 ? (
-            <button
-              type="button"
-              className="resume-tile"
-              onClick={() => startQcmSession(packs[0].id, 'train')}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
-                <Sparkles className="ic" style={{ color: 'var(--brand)' }} />
-                <div style={{ minWidth: 0 }}>
-                  <div className="row-title" style={{ fontSize: 13.5 }}>
-                    {flaggedCount > 0 ? 'Refaire mes erreurs QCM' : packs[0].title}
-                  </div>
-                  <div className="row-sub">
-                    <span>
-                      {flaggedCount > 0
-                        ? `${flaggedCount} question(s) marquée(s) « À revoir » · FSRS actif`
-                        : `${packs[0].questions.length} questions prêtes`}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <span className="sec-link">Lancer →</span>
-            </button>
-          ) : (
-            <button type="button" className="resume-tile" onClick={() => setView('qcm')}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
-                <Sparkles className="ic dim" />
-                <div style={{ minWidth: 0 }}>
-                  <div className="row-title" style={{ fontSize: 13.5 }}>Aucun pack QCM</div>
-                  <div className="row-sub"><span>Génère ou importe un pack .bbqcm</span></div>
-                </div>
-              </div>
-              <span className="sec-link">QCM →</span>
-            </button>
-          )}
-        </section>
-      )}
-
-      {/* Option A : Vrai tableau de bord symétrique 2×2 homogène */}
-      <section className="home-bento-2x2" aria-label="Tableau de bord principal">
-        {/* Tuile 1 : Aujourd'hui / Emploi du temps */}
-        <div className="home-tile">
+        {/* Section 1 : Aujourd'hui (seul sur sa ligne, zéro encadré gris) */}
+        <section className="home-section" aria-label="Emploi du temps du jour">
           <div className="sec-head">
             <h2 className="sec-h2">Aujourd’hui</h2>
             <button type="button" className="sec-link" onClick={() => setView('calendar')}>
               Emploi du temps →
             </button>
           </div>
-          <div className="home-tile-body">
-            {todayEv.length === 0 ? (
-              <div className="dim" style={{ padding: '14px 0', fontSize: 13 }}>
-                {schedule.length === 0
-                  ? 'Emploi du temps non connecté (importe ton fichier Pronote .ics).'
-                  : 'Aucun cours prévu aujourd’hui.'}
-              </div>
-            ) : (
-              todayEv.map((ev, idx) => {
-                const s = subjById(ev.subjectId);
-                const isNow = demoMode && idx === 0;
-                const linkedMail = ev.mailId ? mails.find((m) => m.id === ev.mailId) : undefined;
-                return (
-                  <div key={ev.id} className={`row hoverable ${isNow ? 'now-row' : ''}`}>
-                    <span className={`tl-time ${isNow ? 'now' : ''}`}>
-                      {fmtH(ev.start)}–{fmtH(ev.end)}
-                    </span>
-                    <span className="sdot" style={{ ['--dot' as string]: s?.dot ?? 'var(--brand)' }} />
-                    <div className="row-body">
-                      <div className="row-title">{ev.title}</div>
-                      <div className="row-sub">
-                        <span>{s?.name ?? 'Cours'}</span>
-                        <span>·</span>
-                        <span className="mono">{ev.room}</span>
-                        {isNow && (
-                          <>
-                            <span>·</span>
-                            <span className="status-txt is-brand"><i />En cours</span>
-                          </>
-                        )}
-                        {ev.status === 'moved' && linkedMail && (
-                          <button
-                            type="button"
-                            className="status-txt is-warn status-link"
-                            onClick={() => openMail(linkedMail.id)}
-                            title={linkedMail.snippet}
-                          >
-                            <i />Déplacé · voir le mail
-                          </button>
-                        )}
-                      </div>
+          {todayEv.length === 0 ? (
+            <div className="dim" style={{ padding: '10px 0', fontSize: 13 }}>
+              {schedule.length === 0
+                ? 'Emploi du temps non connecté (importe ton fichier Pronote .ics).'
+                : 'Aucun cours prévu aujourd’hui.'}
+            </div>
+          ) : (
+            todayEv.map((ev, idx) => {
+              const s = subjById(ev.subjectId);
+              const isNow = demoMode && idx === 0;
+              const linkedMail = ev.mailId ? mails.find((m) => m.id === ev.mailId) : undefined;
+              return (
+                <div key={ev.id} className={`row hoverable ${isNow ? 'now-row' : ''}`}>
+                  <span className={`tl-time ${isNow ? 'now' : ''}`}>
+                    {fmtH(ev.start)}–{fmtH(ev.end)}
+                  </span>
+                  <span className="sdot" style={{ ['--dot' as string]: s?.dot ?? 'var(--brand)' }} />
+                  <div className="row-body">
+                    <div className="row-title">{ev.title}</div>
+                    <div className="row-sub">
+                      <span>{s?.name ?? 'Cours'}</span>
+                      <span>·</span>
+                      <span className="mono">{ev.room}</span>
+                      {isNow && (
+                        <>
+                          <span>·</span>
+                          <span className="status-txt is-brand"><i />En cours</span>
+                        </>
+                      )}
+                      {ev.status === 'moved' && linkedMail && (
+                        <button
+                          type="button"
+                          className="status-txt is-warn status-link"
+                          onClick={() => openMail(linkedMail.id)}
+                          title={linkedMail.snippet}
+                        >
+                          <i />Déplacé · voir le mail
+                        </button>
+                      )}
                     </div>
-                    {s && (
-                      <button
-                        type="button"
-                        className="btn btn-sm reveal-hover"
-                        onClick={() => jumpToCourseSubject(ev.subjectId)}
-                      >
-                        Supports
-                      </button>
-                    )}
                   </div>
-                );
-              })
-            )}
-          </div>
-        </div>
+                  {s && (
+                    <button
+                      type="button"
+                      className="btn btn-sm reveal-hover"
+                      onClick={() => jumpToCourseSubject(ev.subjectId)}
+                    >
+                      Supports
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </section>
 
-        {/* Tuile 2 : Mails importants / Boîte mail */}
-        <div className="home-tile">
+        {/* Section 2 : Mails importants (seul sur sa ligne, en dessous) */}
+        <section className="home-section" aria-label="Mails importants">
           <div className="sec-head">
             <h2 className="sec-h2">Mails importants</h2>
             <button type="button" className="sec-link" onClick={() => setView('mail')}>
               Boîte mail →
             </button>
           </div>
-          <div className="home-tile-body">
-            {p1Mails.length === 0 ? (
-              <div className="dim" style={{ padding: '14px 0', fontSize: 13 }}>
-                Aucun mail important synchronisé.
-              </div>
-            ) : (
-              p1Mails.map((m) => (
-                <div
-                  key={m.id}
-                  className="row clickable"
-                  onClick={() => openMail(m.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') openMail(m.id);
-                  }}
-                >
-                  <span
-                    className="sdot"
-                    style={{ ['--dot' as string]: m.read ? 'var(--text-dim)' : 'var(--brand)' }}
-                  />
-                  <div className="row-body">
-                    <div className="row-title" style={{ opacity: m.read ? 0.5 : 1 }}>
-                      {m.subject}
-                    </div>
-                    <div className="row-sub">
-                      <span>{m.sender}</span>
-                      <span>·</span>
-                      <span className="mono">{m.at}</span>
-                    </div>
+          {p1Mails.length === 0 ? (
+            <div className="dim" style={{ padding: '10px 0', fontSize: 13 }}>
+              Aucun mail important synchronisé.
+            </div>
+          ) : (
+            p1Mails.map((m) => (
+              <div
+                key={m.id}
+                className="row clickable"
+                onClick={() => openMail(m.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') openMail(m.id);
+                }}
+              >
+                <span
+                  className="sdot"
+                  style={{ ['--dot' as string]: m.read ? 'var(--text-dim)' : 'var(--brand)' }}
+                />
+                <div className="row-body">
+                  <div className="row-title" style={{ opacity: m.read ? 0.5 : 1 }}>
+                    {m.subject}
+                  </div>
+                  <div className="row-sub">
+                    <span>{m.sender}</span>
+                    <span>·</span>
+                    <span className="mono">{m.at}</span>
                   </div>
                 </div>
-              ))
-            )}
-          </div>
-        </div>
+              </div>
+            ))
+          )}
+        </section>
 
-        {/* Tuile 3 : À rendre / Tous les devoirs */}
-        <div className="home-tile">
+        {/* Section 3 : À rendre (seul sur sa ligne, en dessous) */}
+        <section className="home-section" aria-label="Devoirs à rendre">
           <div className="sec-head">
             <h2 className="sec-h2">À rendre</h2>
             <button type="button" className="sec-link" onClick={() => setView('homework')}>
               Tous les devoirs →
             </button>
           </div>
-          <div className="home-tile-body">
-            {dueHw.slice(0, 4).map((h) => {
+          {dueHw.length === 0 ? (
+            <div className="dim" style={{ padding: '10px 0', fontSize: 13 }}>
+              Aucun devoir en cours.
+            </div>
+          ) : (
+            dueHw.slice(0, 5).map((h) => {
               const s = subjById(h.subjectId);
               const urgCls = h.urgency === 'late' ? 'is-err' : h.urgency === 'soon' ? 'is-warn' : '';
               return (
@@ -474,79 +457,62 @@ export function HomeView({ isMobileMode = false }: HomeViewProps) {
                   <span className={`mono status-txt ${urgCls}`}>{h.dueLabel}</span>
                 </div>
               );
-            })}
-            {dueHw.length === 0 && (
-              <div className="dim" style={{ padding: '14px 0', fontSize: 13 }}>
-                Aucun devoir en cours.
-              </div>
-            )}
-          </div>
-        </div>
+            })
+          )}
+        </section>
 
-        {/* Tuile 4 : Notes & Suivi */}
-        <div className="home-tile">
+        {/* Section 4 : Notes & Suivi (seul sur sa ligne, en dessous) */}
+        <section className="home-section" aria-label="Notes et suivi">
           <div className="sec-head">
             <h2 className="sec-h2">Notes & Suivi</h2>
             <button type="button" className="sec-link" onClick={() => setView('grades')}>
               Détail notes →
             </button>
           </div>
-          <div className="home-tile-body" style={{ justifyContent: 'space-between', gap: 12 }}>
-            {semStats.average === null ? (
-              <div style={{ padding: '14px 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-2)' }}>Pas de note</div>
-                <div className="dim" style={{ fontSize: 12.5 }}>
-                  Importe ton bulletin Pronote (PDF) ou saisis tes notes dans l’onglet Notes.
+          {semStats.average === null ? (
+            <div style={{ padding: '8px 0', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-2)' }}>Pas de note</div>
+              <div className="dim" style={{ fontSize: 12.5 }}>
+                Importe ton bulletin Pronote (PDF) ou saisis tes notes dans l’onglet Notes.
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', padding: '6px 0' }}>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 500 }}>Moyenne du semestre (Mode B)</div>
+                  <div className="dim" style={{ fontSize: 12 }}>
+                    {semStats.gradedCount} matière(s) · {semStats.totalCoef} coefficients
+                  </div>
+                </div>
+                <div className="mono" style={{ fontSize: 24, fontWeight: 600, color: 'var(--brand)' }}>
+                  {formatFrenchGrade(semStats.average)}
                 </div>
               </div>
-            ) : (
-              <>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'baseline',
-                    justifyContent: 'space-between',
-                    padding: '6px 2px 10px',
-                    borderBottom: '1px solid var(--line-soft)',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 500 }}>Moyenne du semestre (Mode B)</div>
-                    <div className="dim" style={{ fontSize: 12 }}>
-                      {semStats.gradedCount} matière(s) · {semStats.totalCoef} coefficients
-                    </div>
-                  </div>
-                  <div className="mono" style={{ fontSize: 24, fontWeight: 600, color: 'var(--brand)' }}>
-                    {formatFrenchGrade(semStats.average)}
-                  </div>
-                </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  {grades
-                    .filter((g) => g.items.length > 0)
-                    .slice(0, 3)
-                    .map((g) => {
-                      const s = subjById(g.subjectId);
-                      const avg = computeSubjectAverage(g.items);
-                      return (
-                        <div key={g.subjectId} className="row clickable" onClick={() => setView('grades')}>
-                          <span className="sdot" style={{ ['--dot' as string]: s?.dot ?? 'var(--brand)' }} />
-                          <div className="row-body">
-                            <div className="row-title" style={{ fontSize: 13.5 }}>{s?.name ?? 'Matière'}</div>
-                          </div>
-                          <span className="mono dim" style={{ fontSize: 11.5 }}>coef {g.coef}</span>
-                          <span className="mono" style={{ fontWeight: 600, fontSize: 13 }}>
-                            {formatFrenchGrade(avg)}
-                          </span>
-                        </div>
-                      );
-                    })}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      </section>
+              {grades
+                .filter((g) => g.items.length > 0)
+                .slice(0, 4)
+                .map((g) => {
+                  const s = subjById(g.subjectId);
+                  const avg = computeSubjectAverage(g.items);
+                  return (
+                    <div key={g.subjectId} className="row clickable" onClick={() => setView('grades')}>
+                      <span className="sdot" style={{ ['--dot' as string]: s?.dot ?? 'var(--brand)' }} />
+                      <div className="row-body">
+                        <div className="row-title">{s?.name ?? 'Matière'}</div>
+                      </div>
+                      <span className="mono dim" style={{ fontSize: 11.5 }}>coef {g.coef}</span>
+                      <span className="mono" style={{ fontWeight: 600, fontSize: 13.5 }}>
+                        {formatFrenchGrade(avg)}
+                      </span>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

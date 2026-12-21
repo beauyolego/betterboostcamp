@@ -33,12 +33,9 @@ import type { AppView } from '@/lib/types';
 
 interface SidebarProps {
   isMobileMode: boolean;
-  isPcDevFrame: boolean;
-  onExitPcDevFrame: () => void;
-  onGoLanding: () => void;
 }
 
-export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLanding }: SidebarProps) {
+export function Sidebar({ isMobileMode }: SidebarProps) {
   const view = useAppStore((s) => s.view);
   const setView = useAppStore((s) => s.setView);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
@@ -46,12 +43,9 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
   const mobileMenuOpen = useAppStore((s) => s.mobileMenuOpen);
   const setMobileMenuOpen = useAppStore((s) => s.setMobileMenuOpen);
   const setCmdOpen = useAppStore((s) => s.setCmdOpen);
-  const setOnboardingOpen = useAppStore((s) => s.setOnboardingOpen);
-  const setMobilePreLoginSeen = useAppStore((s) => s.setMobilePreLoginSeen);
   const theme = useAppStore((s) => s.theme);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const profile = useAppStore((s) => s.profile);
-  const demoMode = useAppStore((s) => s.demoMode);
   const simulatedRole = useAppStore((s) => s.simulatedRole);
   const simulatedOffline = useAppStore((s) => s.simulatedOffline);
   const syncing = useAppStore((s) => s.syncing);
@@ -230,16 +224,16 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
               <button
                 key={item.id}
                 type="button"
-                className={`nav-btn ${demoMode && item.id !== 'assos' ? '' : 'nav-soon'} ${view === item.id ? 'active' : ''}`}
+                className={`nav-btn nav-soon ${view === item.id ? 'active' : ''}`}
                 onClick={() => {
                   go(item.id);
-                  if (!demoMode || item.id === 'assos') showToast(item.toastMsg);
+                  showToast(item.toastMsg);
                 }}
                 title={`${item.label} — Bientôt disponible`}
               >
                 <Icon className="ic" />
                 <span className="lbl">{item.label}</span>
-                {(!demoMode || item.id === 'assos') && <span className="soon-tag">Bientôt</span>}
+                <span className="soon-tag">Bientôt</span>
               </button>
             );
           })}
@@ -446,71 +440,21 @@ export function Sidebar({ isMobileMode, isPcDevFrame, onExitPcDevFrame, onGoLand
                 </button>
               )}
 
-              {isPcDevFrame && (
-                <button
-                  type="button"
-                  className="pop-item"
-                  style={{ color: 'var(--brand)' }}
-                  onClick={() => {
-                    setOpenMenu('none');
-                    setMobileMenuOpen(false);
-                    onExitPcDevFrame();
-                  }}
-                >
-                  <span>Quitter l’aperçu mobile</span>
-                </button>
-              )}
-
-              <div className="pop-sep" />
-
               {!isMobileMode && (
-                <button
-                  type="button"
-                  className="pop-item"
-                  onClick={() => {
-                    triggerSync();
-                    setOpenMenu('none');
-                  }}
-                >
-                  <span>Actualiser Boostcamp</span>
-                </button>
+                <>
+                  <div className="pop-sep" />
+                  <button
+                    type="button"
+                    className="pop-item"
+                    onClick={() => {
+                      triggerSync();
+                      setOpenMenu('none');
+                    }}
+                  >
+                    <span>Actualiser Boostcamp</span>
+                  </button>
+                </>
               )}
-              {isMobileMode && (
-                <button
-                  type="button"
-                  className="pop-item"
-                  onClick={() => {
-                    setMobilePreLoginSeen(false);
-                    setOpenMenu('none');
-                    setMobileMenuOpen(false);
-                  }}
-                >
-                  <span>Info compte mobile</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="pop-item"
-                onClick={() => {
-                  setOnboardingOpen(true);
-                  setOpenMenu('none');
-                  setMobileMenuOpen(false);
-                }}
-              >
-                <span>Connexion Omnes / Microsoft</span>
-              </button>
-              <button
-                type="button"
-                className="pop-item"
-                onClick={() => {
-                  setOpenMenu('none');
-                  setMobileMenuOpen(false);
-                  onGoLanding();
-                }}
-              >
-                <span>Page vitrine publique</span>
-                <span className="dim">↗</span>
-              </button>
             </div>
           </div>
         )}

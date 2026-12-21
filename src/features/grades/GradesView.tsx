@@ -74,7 +74,7 @@ export function GradesView() {
   };
 
   return (
-    <div className="page-wrap">
+    <div className="page-wrap centered">
       <header className="page-head">
         <div className="page-head-left">
           <h1 className="page-h1">Notes</h1>
@@ -220,7 +220,7 @@ export function GradesView() {
         </div>
       </div>
 
-      <div className="two-col">
+      <div className="editorial-stack">
         <div>
           <div className="sec-head">
             <h2 className="sec-h2">Détail par matière</h2>

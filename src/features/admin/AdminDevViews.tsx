@@ -1,5 +1,18 @@
 import { useState } from 'react';
-import { Activity, Download, Eye, FlaskConical, Lock, Megaphone, Save, Shield, Smartphone, Terminal } from 'lucide-react';
+import {
+  Activity,
+  Download,
+  ExternalLink,
+  Eye,
+  FlaskConical,
+  Lock,
+  LogIn,
+  Megaphone,
+  Save,
+  Shield,
+  Smartphone,
+  Terminal,
+} from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { buildSupportExportJson } from '@/lib/petition';
 import type { FeatureFlags, UserRole } from '@/lib/types';
@@ -35,12 +48,12 @@ export function AdminView() {
   };
 
   return (
-    <div className="page-wrap">
+    <div className="page-wrap centered">
       <header className="page-head">
         <div className="page-head-left">
           <h1 className="page-h1">Modération</h1>
           <span className="status-txt is-warn">
-            <i />Accès Admin · Modération anti-récidive, annonces globales & santé parseurs (tracé dans audit_log)
+            <i />Accès Admin · Modération anti-récidive, annonces globales & santé parseurs
           </span>
         </div>
         <button type="button" className="btn btn-sm" onClick={exportSupport}>
@@ -48,165 +61,156 @@ export function AdminView() {
         </button>
       </header>
 
-      <div className="equal-col">
-        <div className="col-stack" style={{ gap: 24 }}>
-          {/* Signalements Messages & QCM */}
-          <section>
-            <div className="sec-head">
-              <h2 className="sec-h2">Messages & QCM signalés</h2>
-              <span className="mono dim" style={{ fontSize: 12 }}>{openReports.length}</span>
+      <div className="editorial-stack">
+        {/* 1. Bandeau global */}
+        <section className="editorial-section">
+          <div className="sec-head">
+            <h2 className="sec-h2" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <Megaphone className="ic-sm" style={{ color: 'var(--brand)' }} />
+              Bandeau d’annonce / incident global
+            </h2>
+            <span className={`status-txt ${announcement.active ? 'is-brand' : ''}`}>
+              <i />{announcement.active ? 'Actif' : 'Masqué'}
+            </span>
+          </div>
+          <div className="field">
+            <label htmlFor="ann-text">Message affiché en haut de l’application</label>
+            <input
+              id="ann-text"
+              className="input"
+              value={bannerText}
+              onChange={(e) => setBannerText(e.target.value)}
+            />
+          </div>
+          <div className="toolbar-grp" style={{ justifyContent: 'space-between' }}>
+            <div className="seg quiet">
+              {(['brand', 'warn', 'err'] as const).map((lvl) => (
+                <button key={lvl} type="button" className={bannerLevel === lvl ? 'active' : ''} onClick={() => setBannerLevel(lvl)}>
+                  {lvl === 'brand' ? 'Info' : lvl === 'warn' ? 'Incident' : 'Critique'}
+                </button>
+              ))}
             </div>
-            {openReports.length === 0 ? (
-              <div className="panel panel-pad muted">Aucun signalement en attente.</div>
-            ) : (
-              openReports.map((r) => (
-                <div key={r.id} className="panel" style={{ marginBottom: 12 }}>
-                  <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-                      <div>
-                        <strong>{r.authorName}</strong>{' '}
-                        <span className="mono dim" style={{ fontSize: 12 }}>({r.authorEmail})</span>
-                      </div>
-                      <span className="mono" style={{ fontSize: 12, color: r.kind === 'message' ? 'var(--err)' : 'var(--warn)' }}>
-                        {r.kind === 'message' ? `Récidive #${r.strikes}` : 'QCM signalé'}
-                      </span>
-                    </div>
-                    <div className="mono dim" style={{ fontSize: 11.5 }}>{r.context}</div>
-                    <div style={{ fontSize: 13.5 }}>{r.excerpt}</div>
-                    <div className="toolbar-grp">
-                      {r.kind === 'message' ? (
-                        <>
-                          <button type="button" className="btn btn-sm" onClick={() => resolveReport(r.id, 'Mute 24 h')}>
-                            Mute 24 h
-                          </button>
-                          <button type="button" className="btn btn-danger btn-sm" onClick={() => resolveReport(r.id, 'Ban anti-récidive')}>
-                            Ban anti-récidive
-                          </button>
-                        </>
-                      ) : (
-                        <button type="button" className="btn btn-brand btn-sm" onClick={() => resolveReport(r.id, 'Question QCM masquée/corrigée')}>
-                          Masquer / Corriger QCM
-                        </button>
-                      )}
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => resolveReport(r.id, 'Signalement ignoré')}>
-                        Ignorer
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))
-            )}
-          </section>
+            <div className="toolbar-grp">
+              {announcement.active && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => updateAnnouncement({ active: false })}>
+                  Masquer
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-brand btn-sm"
+                onClick={() => updateAnnouncement({ active: true, text: bannerText, level: bannerLevel })}
+              >
+                Publier
+              </button>
+            </div>
+          </div>
+        </section>
 
-          {/* Demandes changement TD */}
-          <section>
-            <div className="sec-head">
-              <h2 className="sec-h2">Demandes de changement de TD</h2>
-              <span className="mono dim" style={{ fontSize: 12 }}>{pendingTd.length}</span>
-            </div>
-            {pendingTd.length === 0 ? (
-              <div className="panel panel-pad muted">Aucune demande en attente.</div>
-            ) : (
-              pendingTd.map((req) => (
-                <div key={req.id} className="panel" style={{ marginBottom: 12 }}>
-                  <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <div>
-                      <strong>{req.studentName}</strong>
-                      <div className="mono dim" style={{ fontSize: 12 }}>
-                        {req.studentEmail} · <strong style={{ color: 'var(--text)' }}>{req.fromTd} → {req.toTd}</strong>
-                      </div>
-                    </div>
-                    <div className="muted" style={{ fontSize: 13 }}>{req.reason}</div>
-                    <div className="toolbar-grp">
-                      <button type="button" className="btn btn-brand btn-sm" onClick={() => handleTdRequest(req.id, true)}>
-                        Approuver
-                      </button>
-                      <button type="button" className="btn btn-danger btn-sm" onClick={() => handleTdRequest(req.id, false)}>
-                        Refuser
-                      </button>
-                    </div>
+        {/* 2. Signalements */}
+        <section className="editorial-section">
+          <div className="sec-head">
+            <h2 className="sec-h2">Messages & QCM signalés</h2>
+            <span className="mono dim" style={{ fontSize: 12 }}>{openReports.length}</span>
+          </div>
+          {openReports.length === 0 ? (
+            <div className="dim" style={{ fontSize: 13 }}>Aucun signalement en attente.</div>
+          ) : (
+            openReports.map((r) => (
+              <div key={r.id} className="panel panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                  <div>
+                    <strong>{r.authorName}</strong>{' '}
+                    <span className="mono dim" style={{ fontSize: 12 }}>({r.authorEmail})</span>
                   </div>
+                  <span className="mono" style={{ fontSize: 12, color: r.kind === 'message' ? 'var(--err)' : 'var(--warn)' }}>
+                    {r.kind === 'message' ? `Récidive #${r.strikes}` : 'QCM signalé'}
+                  </span>
                 </div>
-              ))
-            )}
-          </section>
-        </div>
-
-        {/* Colonne droite Admin : Bandeau global & Santé parseurs (lecture seule) */}
-        <div className="col-stack" style={{ gap: 24 }}>
-          <section className="panel">
-            <div className="panel-head">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                <Megaphone className="ic-sm" style={{ color: 'var(--brand)' }} />
-                Bandeau d’annonce / incident global
-              </span>
-              <span className={`status-txt ${announcement.active ? 'is-brand' : ''}`}>
-                <i />{announcement.active ? 'Actif' : 'Masqué'}
-              </span>
-            </div>
-            <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div className="field">
-                <label htmlFor="ann-text">Message affiché en haut de l’application</label>
-                <input
-                  id="ann-text"
-                  className="input"
-                  value={bannerText}
-                  onChange={(e) => setBannerText(e.target.value)}
-                />
-              </div>
-              <div className="toolbar-grp" style={{ justifyContent: 'space-between' }}>
-                <div className="seg quiet">
-                  {(['brand', 'warn', 'err'] as const).map((lvl) => (
-                    <button key={lvl} type="button" className={bannerLevel === lvl ? 'active' : ''} onClick={() => setBannerLevel(lvl)}>
-                      {lvl === 'brand' ? 'Info' : lvl === 'warn' ? 'Incident' : 'Critique'}
-                    </button>
-                  ))}
-                </div>
+                <div className="mono dim" style={{ fontSize: 11.5 }}>{r.context}</div>
+                <div style={{ fontSize: 13.5 }}>{r.excerpt}</div>
                 <div className="toolbar-grp">
-                  {announcement.active && (
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => updateAnnouncement({ active: false })}>
-                      Masquer
+                  {r.kind === 'message' ? (
+                    <>
+                      <button type="button" className="btn btn-sm" onClick={() => resolveReport(r.id, 'Mute 24 h')}>
+                        Mute 24 h
+                      </button>
+                      <button type="button" className="btn btn-danger btn-sm" onClick={() => resolveReport(r.id, 'Ban anti-récidive')}>
+                        Ban anti-récidive
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" className="btn btn-brand btn-sm" onClick={() => resolveReport(r.id, 'Question QCM masquée/corrigée')}>
+                      Masquer / Corriger QCM
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="btn btn-brand btn-sm"
-                    onClick={() => updateAnnouncement({ active: true, text: bannerText, level: bannerLevel })}
-                  >
-                    Publier
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => resolveReport(r.id, 'Signalement ignoré')}>
+                    Ignorer
                   </button>
                 </div>
               </div>
-            </div>
-          </section>
+            ))
+          )}
+        </section>
 
-          <section className="panel">
-            <div className="panel-head">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                <Activity className="ic-sm" style={{ color: 'var(--brand)' }} />
-                Santé des parseurs (lecture seule)
-              </span>
-              <span className="dim" style={{ fontSize: 11.5 }}>Télémétrie anonyme</span>
-            </div>
-            <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {parserHealth.map((ph) => (
-                <div key={ph.id} className="row lined">
-                  <div className="row-body">
-                    <div className="row-title" style={{ fontSize: 13.5 }}>{ph.name}</div>
-                    <div className="row-sub">{ph.detail}</div>
+        {/* 3. Demandes de changement TD */}
+        <section className="editorial-section">
+          <div className="sec-head">
+            <h2 className="sec-h2">Demandes de changement de TD</h2>
+            <span className="mono dim" style={{ fontSize: 12 }}>{pendingTd.length}</span>
+          </div>
+          {pendingTd.length === 0 ? (
+            <div className="dim" style={{ fontSize: 13 }}>Aucune demande en attente.</div>
+          ) : (
+            pendingTd.map((req) => (
+              <div key={req.id} className="panel panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div>
+                  <strong>{req.studentName}</strong>
+                  <div className="mono dim" style={{ fontSize: 12 }}>
+                    {req.studentEmail} · <strong style={{ color: 'var(--text)' }}>{req.fromTd} → {req.toTd}</strong>
                   </div>
-                  <span
-                    className={`mono status-txt ${
-                      ph.status === 'ok' ? 'is-brand' : ph.status === 'degraded' ? 'is-warn' : ''
-                    }`}
-                  >
-                    <i />{ph.rate}%
-                  </span>
                 </div>
-              ))}
-            </div>
-          </section>
-        </div>
+                <div className="muted" style={{ fontSize: 13 }}>{req.reason}</div>
+                <div className="toolbar-grp">
+                  <button type="button" className="btn btn-brand btn-sm" onClick={() => handleTdRequest(req.id, true)}>
+                    Approuver
+                  </button>
+                  <button type="button" className="btn btn-danger btn-sm" onClick={() => handleTdRequest(req.id, false)}>
+                    Refuser
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </section>
+
+        {/* 4. Santé des parseurs */}
+        <section className="editorial-section">
+          <div className="sec-head">
+            <h2 className="sec-h2" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <Activity className="ic-sm" style={{ color: 'var(--brand)' }} />
+              Santé des parseurs (lecture seule)
+            </h2>
+            <span className="dim" style={{ fontSize: 12 }}>Télémétrie anonyme</span>
+          </div>
+          <div>
+            {parserHealth.map((ph) => (
+              <div key={ph.id} className="row lined">
+                <div className="row-body">
+                  <div className="row-title" style={{ fontSize: 13.5 }}>{ph.name}</div>
+                  <div className="row-sub">{ph.detail}</div>
+                </div>
+                <span
+                  className={`mono status-txt ${
+                    ph.status === 'ok' ? 'is-brand' : ph.status === 'degraded' ? 'is-warn' : ''
+                  }`}
+                >
+                  <i />{ph.rate}%
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     </div>
   );
@@ -215,9 +219,10 @@ export function AdminView() {
 interface DevViewProps {
   isMobileMode?: boolean;
   isPcDevFrame?: boolean;
+  onGoLanding: () => void;
 }
 
-export function DevView({ isMobileMode = false, isPcDevFrame = false }: DevViewProps) {
+export function DevView({ isMobileMode = false, isPcDevFrame = false, onGoLanding }: DevViewProps) {
   const managedUsers = useAppStore((s) => s.managedUsers);
   const auditLog = useAppStore((s) => s.auditLog);
   const flags = useAppStore((s) => s.flags);
@@ -234,13 +239,15 @@ export function DevView({ isMobileMode = false, isPcDevFrame = false }: DevViewP
   const setSimulatedRole = useAppStore((s) => s.setSimulatedRole);
   const setSimulatedOffline = useAppStore((s) => s.setSimulatedOffline);
   const setDevMobilePreview = useAppStore((s) => s.setDevMobilePreview);
+  const setMobilePreLoginSeen = useAppStore((s) => s.setMobilePreLoginSeen);
+  const setOnboardingOpen = useAppStore((s) => s.setOnboardingOpen);
 
   const [selectorsDraft, setSelectorsDraft] = useState(remoteSelectors);
 
   // Console Dev strictement indisponible sur vrai mobile (v2.11)
   if (isMobileMode && !isPcDevFrame) {
     return (
-      <div className="page-wrap" style={{ maxWidth: 620 }}>
+      <div className="page-wrap centered">
         <header className="page-head">
           <div className="page-head-left">
             <h1 className="page-h1">Console Dev</h1>
@@ -265,26 +272,151 @@ export function DevView({ isMobileMode = false, isPcDevFrame = false }: DevViewP
   ];
 
   return (
-    <div className="page-wrap">
+    <div className="page-wrap centered">
       <header className="page-head">
         <div className="page-head-left">
           <h1 className="page-h1">Console Dev</h1>
           <span className="status-txt is-brand">
-            <i />Ingénierie & sécurité · Rôles SECURITY DEFINER, Feature Flags, Remote Config MV3 & Audit immuable
+            <i />Outils de test, aperçu mobile, rôles & configuration MV3 (réservé développeurs sur PC)
           </span>
         </div>
       </header>
 
-      <div className="equal-col">
-        {/* Colonne gauche : Rôles + Feature Flags + Simulateur */}
-        <div className="col-stack" style={{ gap: 24 }}>
-          <section className="panel">
-            <div className="panel-head">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                <Shield className="ic-sm" style={{ color: 'var(--brand)' }} /> Gestion des rôles
-              </span>
+      <div className="editorial-stack">
+        {/* 1. Outils de test & aperçus (Mode Démo, Mode Mobile PC, 1re connexion, Vitrine publique) */}
+        <section className="editorial-section">
+          <div className="sec-head">
+            <h2 className="sec-h2" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <Eye className="ic-sm" style={{ color: 'var(--brand)' }} />
+              Tests, Mode Démo & Aperçu Mobile
+            </h2>
+          </div>
+
+          <div className="row lined">
+            <div className="row-body">
+              <div className="row-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <FlaskConical className="ic-sm" style={{ color: 'var(--brand)' }} />
+                Mode Démo (données fictives)
+              </div>
+              <div className="row-sub">Injecte des cours, notes, mails et QCM de test sans écraser tes vraies données</div>
             </div>
-            <div className="panel-pad">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={demoMode}
+              aria-label="Activer le Mode Démo"
+              className="switch"
+              onClick={() => setDemoMode(!demoMode)}
+            />
+          </div>
+
+          <div className="row lined">
+            <div className="row-body">
+              <div className="row-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <Smartphone className="ic-sm" style={{ color: 'var(--brand)' }} />
+                Mode Mobile sur PC (cadre 390 px)
+              </div>
+              <div className="row-sub">Teste la version mobile complète directement sur ordinateur</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={devMobilePreview}
+              aria-label="Activer le Mode Mobile sur PC"
+              className="switch"
+              onClick={() => setDevMobilePreview(!devMobilePreview)}
+            />
+          </div>
+
+          <div className="row lined">
+            <div className="row-body">
+              <div className="row-title">Simuler hors ligne</div>
+              <div className="row-sub">Teste la lecture depuis le cache local IndexedDB</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={simulatedOffline}
+              className="switch"
+              onClick={() => setSimulatedOffline(!simulatedOffline)}
+            />
+          </div>
+
+          <div className="toolbar-grp" style={{ paddingTop: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setOnboardingOpen(true)}
+            >
+              <LogIn className="ic-sm" /> Revoir la 1re connexion
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setMobilePreLoginSeen(false);
+                setDevMobilePreview(true);
+              }}
+            >
+              <Smartphone className="ic-sm" /> Revoir l’écran pré-connexion mobile
+            </button>
+            <button type="button" className="btn btn-sm" onClick={onGoLanding}>
+              <ExternalLink className="ic-sm" /> Page vitrine publique
+            </button>
+          </div>
+
+          <div className="toolbar-grp" style={{ paddingTop: 4 }}>
+            <span className="dim" style={{ fontSize: 12 }}>Simuler un rôle :</span>
+            <button type="button" className={`btn btn-sm ${simulatedRole === null ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole(null)}>
+              Mon rôle (dev)
+            </button>
+            <button type="button" className={`btn btn-sm ${simulatedRole === 'admin' ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole('admin')}>
+              Voir en admin
+            </button>
+            <button type="button" className={`btn btn-sm ${simulatedRole === 'student' ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole('student')}>
+              Voir en student
+            </button>
+          </div>
+        </section>
+
+        {/* 2. Feature Flags */}
+        <section className="editorial-section">
+          <div className="sec-head">
+            <h2 className="sec-h2">Feature Flags & Kill Switches</h2>
+          </div>
+          <div>
+            {flagMeta.map((f) => (
+              <div key={f.key} className="row lined">
+                <div className="row-body">
+                  <div className="row-title" style={{ fontSize: 13.5 }}>{f.label}</div>
+                  <div className="row-sub">{f.desc}</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={flags[f.key]}
+                  className="switch"
+                  onClick={() => toggleFeatureFlag(f.key)}
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 3. Gestion des rôles */}
+        <section className="editorial-section">
+          <div className="sec-head">
+            <h2 className="sec-h2" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <Shield className="ic-sm" style={{ color: 'var(--brand)' }} />
+              Gestion des rôles (serveur Supabase en Lot 2)
+            </h2>
+          </div>
+          {managedUsers.length === 0 ? (
+            <div className="dim" style={{ fontSize: 13 }}>
+              Aucun utilisateur chargé (active le Mode Démo ci-dessus ou connecte Supabase en Lot 2).
+            </div>
+          ) : (
+            <div>
               {managedUsers.map((u) => (
                 <div key={u.id} className="row lined">
                   <div className="row-body">
@@ -309,137 +441,45 @@ export function DevView({ isMobileMode = false, isPcDevFrame = false }: DevViewP
                 </div>
               ))}
             </div>
-          </section>
+          )}
+        </section>
 
-          <section className="panel">
-            <div className="panel-head">
-              <span style={{ fontWeight: 600 }}>Feature Flags & Kill Switches (temps réel)</span>
-            </div>
-            <div className="panel-pad">
-              {flagMeta.map((f) => (
-                <div key={f.key} className="row lined">
-                  <div className="row-body">
-                    <div className="row-title" style={{ fontSize: 13.5 }}>{f.label}</div>
-                    <div className="row-sub">{f.desc}</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={flags[f.key]}
-                    className="switch"
-                    onClick={() => toggleFeatureFlag(f.key)}
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
+        {/* 4. Remote Config sélecteurs CSS */}
+        <section className="editorial-section">
+          <div className="sec-head">
+            <h2 className="sec-h2" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <Terminal className="ic-sm" style={{ color: 'var(--brand)' }} />
+              Remote Config sélecteurs CSS (MV3 JSON)
+            </h2>
+            <button type="button" className="btn btn-brand btn-sm" onClick={() => saveRemoteSelectors(selectorsDraft)}>
+              <Save className="ic-sm" /> Publier
+            </button>
+          </div>
+          <div className="dim" style={{ fontSize: 12.5 }}>
+            JSON statique uniquement (aucun code JS distant — 100 % conforme MV3) pour réparer Boostcamp/Pronote/Glyps à chaud.
+          </div>
+          <textarea
+            className="textarea mono"
+            rows={9}
+            style={{ fontSize: 12 }}
+            value={selectorsDraft}
+            onChange={(e) => setSelectorsDraft(e.target.value)}
+          />
+        </section>
 
-          <section className="panel">
-            <div className="panel-head">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                <Eye className="ic-sm" style={{ color: 'var(--brand)' }} /> Outils Dev : Mode Démo, Mobile & Aperçus
-              </span>
-            </div>
-            <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div className="row lined" style={{ padding: '6px 0' }}>
-                <div className="row-body">
-                  <div className="row-title" style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <FlaskConical className="ic-sm" style={{ color: 'var(--brand)' }} />
-                    Mode Démo (données fictives)
-                  </div>
-                  <div className="row-sub">Injecte des cours, notes, mails et QCM de test sans écraser tes vraies données</div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={demoMode}
-                  aria-label="Activer le Mode Démo"
-                  className="switch"
-                  onClick={() => setDemoMode(!demoMode)}
-                />
-              </div>
-
-              <div className="row lined" style={{ padding: '6px 0' }}>
-                <div className="row-body">
-                  <div className="row-title" style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <Smartphone className="ic-sm" style={{ color: 'var(--brand)' }} />
-                    Utiliser en Mode Mobile sur PC (390 px)
-                  </div>
-                  <div className="row-sub">Ouvre le compagnon mobile ChatGPT interactif directement sur ordinateur</div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={devMobilePreview}
-                  aria-label="Activer le Mode Mobile sur PC"
-                  className="switch"
-                  onClick={() => setDevMobilePreview(!devMobilePreview)}
-                />
-              </div>
-
-              <div className="row lined" style={{ padding: '6px 0' }}>
-                <div className="row-body">
-                  <div className="row-title" style={{ fontSize: 13 }}>Simuler hors ligne</div>
-                  <div className="row-sub">Teste la bascule cache local IndexedDB</div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={simulatedOffline}
-                  className="switch"
-                  onClick={() => setSimulatedOffline(!simulatedOffline)}
-                />
-              </div>
-
-              <div className="toolbar-grp" style={{ paddingTop: 4 }}>
-                <button type="button" className={`btn btn-sm ${simulatedRole === null ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole(null)}>
-                  Mon rôle (dev)
-                </button>
-                <button type="button" className={`btn btn-sm ${simulatedRole === 'admin' ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole('admin')}>
-                  Voir en admin
-                </button>
-                <button type="button" className={`btn btn-sm ${simulatedRole === 'student' ? 'btn-brand' : ''}`} onClick={() => setSimulatedRole('student')}>
-                  Voir en student
-                </button>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        {/* Colonne droite : Remote Config sélecteurs CSS + Journal d'audit immuable */}
-        <div className="col-stack" style={{ gap: 24 }}>
-          <section className="panel">
-            <div className="panel-head">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                <Terminal className="ic-sm" style={{ color: 'var(--brand)' }} /> Remote Config sélecteurs CSS (MV3 JSON)
-              </span>
-              <button type="button" className="btn btn-brand btn-sm" onClick={() => saveRemoteSelectors(selectorsDraft)}>
-                <Save className="ic-sm" /> Publier
-              </button>
-            </div>
-            <div className="panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="dim" style={{ fontSize: 12 }}>
-                Données JSON statiques uniquement (aucun code JS distant — 100 % conforme MV3) pour réparer Boostcamp/Pronote/Glyps sans attendre le Chrome Web Store.
-              </div>
-              <textarea
-                className="textarea mono"
-                rows={11}
-                style={{ fontSize: 12 }}
-                value={selectorsDraft}
-                onChange={(e) => setSelectorsDraft(e.target.value)}
-              />
-            </div>
-          </section>
-
-          <section className="panel">
-            <div className="panel-head">
-              <span style={{ fontWeight: 600 }}>Journal d’audit immuable</span>
-              <span className="mono dim" style={{ fontSize: 11.5 }}>{auditLog.length} entrées</span>
-            </div>
-            <div className="panel-pad">
+        {/* 5. Journal d'audit */}
+        <section className="editorial-section">
+          <div className="sec-head">
+            <h2 className="sec-h2">Journal d’audit immuable</h2>
+            <span className="mono dim" style={{ fontSize: 12 }}>{auditLog.length} entrée(s)</span>
+          </div>
+          {auditLog.length === 0 ? (
+            <div className="dim" style={{ fontSize: 13 }}>Aucune action enregistrée sur cette session.</div>
+          ) : (
+            <div>
               {auditLog.map((entry) => (
                 <div key={entry.id} className="row lined">
-                  <span className="mono dim" style={{ width: 64, fontSize: 11.5, flexShrink: 0 }}>{entry.at}</span>
+                  <span className="mono dim" style={{ width: 72, fontSize: 11.5, flexShrink: 0 }}>{entry.at}</span>
                   <div className="row-body">
                     <div className="row-title" style={{ fontSize: 13 }}>{entry.action}</div>
                     <div className="row-sub mono">{entry.actor}</div>
@@ -447,8 +487,8 @@ export function DevView({ isMobileMode = false, isPcDevFrame = false }: DevViewP
                 </div>
               ))}
             </div>
-          </section>
-        </div>
+          )}
+        </section>
       </div>
     </div>
   );

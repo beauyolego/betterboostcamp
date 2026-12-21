@@ -166,15 +166,7 @@ export function App() {
       <MobilePreLogin />
     ) : (
       <div className={`app ${isMobileMode ? 'is-mobile-mode' : ''}`}>
-        <Sidebar
-          isMobileMode={isMobileMode}
-          isPcDevFrame={isPcDevFrame}
-          onExitPcDevFrame={() => setDevMobilePreview(false)}
-          onGoLanding={() => {
-            setDevMobilePreview(false);
-            navigate('landing');
-          }}
-        />
+        <Sidebar isMobileMode={isMobileMode} />
 
         <div className="main-col">
           {/* ChatGPT-style Mobile Top Bar (1 line: drawer ≡ + title + Search) */}
@@ -232,14 +224,23 @@ export function App() {
             {view === 'homework' && <HomeworkView />}
             {view === 'grades' && <GradesView />}
             {view === 'mail' && <MailView isMobileMode={isMobileMode} />}
-            {view === 'td' && <TdView isMobileMode={isMobileMode} />}
+            {view === 'td' && <TdView />}
             {view === 'projects' && <ProjectsView />}
             {view === 'assos' && <AssosView />}
             {view === 'profile' && <ProfileView />}
             {view === 'sync' && <SyncView isMobileMode={isMobileMode} />}
             {view === 'settings' && <SettingsView isMobileMode={isMobileMode} />}
             {view === 'admin' && <AdminView />}
-            {view === 'dev' && <DevView isMobileMode={isMobileMode} isPcDevFrame={isPcDevFrame} />}
+            {view === 'dev' && (
+              <DevView
+                isMobileMode={isMobileMode}
+                isPcDevFrame={isPcDevFrame}
+                onGoLanding={() => {
+                  setDevMobilePreview(false);
+                  navigate('landing');
+                }}
+              />
+            )}
           </main>
         </div>
 
