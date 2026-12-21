@@ -489,9 +489,24 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     const shouldOpenOnboarding = !loadedProfile.onboardingDone && !saved?.demoMode;
 
+    // Auto-clean any previously synced Boostcamp subjects with glued Omnes tags or ":" subtitles (zero AI)
+    const healedSubjects = (saved?.subjects ?? []).map((s) => {
+      if (saved?.demoMode) return s;
+      const isBoostcamp = Boolean(s.boostcampCourseId) || s.id.startsWith('bc-') || /Sciences\s*&\s*Ing|Sciences\s+Politiques|Humanit[ée]s|20\d{2}\s+20\d{2}|:/i.test(s.name);
+      if (!isBoostcamp) return s;
+      const cleanedName = cleanSubjectNameDeterministically(s.name);
+      if (cleanedName === s.name) return s;
+      return {
+        ...s,
+        name: cleanedName,
+        shortName: cleanedName.split(' ').slice(0, 2).join(' ').slice(0, 18) || cleanedName.slice(0, 18),
+      };
+    });
+
     set((prev) => ({
       ...prev,
       ...saved,
+      subjects: saved?.subjects ? healedSubjects : prev.subjects,
       theme,
       academicYear: currentYear,
       profile: loadedProfile,

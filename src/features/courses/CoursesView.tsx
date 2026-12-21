@@ -230,12 +230,13 @@ export function CoursesView({ isMobileMode = false }: CoursesViewProps) {
             {visibleSubjects.map((s) => {
               const count = files.filter((f) => f.subjectId === s.id).length;
               return (
-                <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
                   <button
                     type="button"
                     className={`rail-btn ${selectedSubj === s.id ? 'active' : ''}`}
                     onClick={() => jumpToCourseSubject(s.id)}
-                    style={{ flex: 1 }}
+                    style={{ flex: 1, minWidth: 0 }}
+                    title={s.name}
                   >
                     <span className="sdot" style={{ ['--dot' as string]: s.dot }} />
                     <span className="name">{s.name}</span>

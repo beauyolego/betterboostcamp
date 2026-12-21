@@ -399,4 +399,25 @@ describe('Lot 3 Boostcamp bridge, TD detector, v5 migration, Planning Omnes & Ma
     expect(res.schedule[0].mailId).toBe(res.mails[0].id);
     expect(res.mails[0].scheduleImpact?.eventId).toBe('ev-stm32');
   });
+
+  it('cleans Boostcamp glued Omnes tags, colon subtitles and academic years deterministically (zero AI)', () => {
+    expect(
+      cleanSubjectNameDeterministically(
+        'SHIFT(s) 1 : Décoder pour agirSciences Politiques et Relations internationalesHumanitésResponsabilité sociétale des entreprises'
+      )
+    ).toBe('SHIFT(s) 1');
+    expect(
+      cleanSubjectNameDeterministically('Algorithmique et programmation structuréeSciences & Ingénierie')
+    ).toBe('Algorithmique et programmation structurée');
+    expect(cleanSubjectNameDeterministically('Electronique numériqueSciences & Ingénierie')).toBe(
+      'Electronique numérique'
+    );
+    expect(cleanSubjectNameDeterministically('Analyse et AlgèbreSciences & Ingénierie')).toBe(
+      'Analyse et Algèbre'
+    );
+    expect(cleanSubjectNameDeterministically('Informatique1_2026_2027')).toBe('Informatique 1');
+    expect(cleanSubjectNameDeterministically('Développement JavaScript et PostgreSQL')).toBe(
+      'Développement JavaScript et PostgreSQL'
+    );
+  });
 });

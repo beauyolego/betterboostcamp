@@ -463,21 +463,89 @@ export const AiRearrangePlanSchema = z.object({
 
 export type AiRearrangePlan = z.infer<typeof AiRearrangePlanSchema>;
 
+const PRESERVED_TECH_CAMEL = new Set([
+  'JavaScript',
+  'TypeScript',
+  'PostgreSQL',
+  'MySQL',
+  'NoSQL',
+  'PyTorch',
+  'TensorFlow',
+  'OpenGL',
+  'WebGL',
+  'GraphQL',
+  'LaTeX',
+  'FastAPI',
+  'NextJS',
+  'NodeJS',
+  'PowerBI',
+  'DevOps',
+  'MicroPython',
+  'AutoCAD',
+  'SolidWorks',
+  'MatLab',
+  'SimuLink',
+]);
+
 /**
- * Deterministic zero-API subject name cleaner: strips technical promo/Moodle codes
- * while strictly preserving the real subject name studied by the student.
+ * Deterministic zero-API subject name cleaner (universal across all Omnes/ECE programs):
+ * 1. Keeps first meaningful line (drops card badges/percentages).
+ * 2. Strips glued Omnes domain/category tags (e.g. "...structuréeSciences & Ingénierie").
+ * 3. Drops subtitle after ":" (e.g. "SHIFT(s) 1 : Décoder pour agir" -> "SHIFT(s) 1").
+ * 4. Strips promo prefixes, academic years & technical codes while strictly preserving the real subject name.
  */
 export function cleanSubjectNameDeterministically(rawName: string): string {
-  const cleaned = rawName
-    .replace(/^(?:ING\d|B\d|M\d|PREPA)[-_ ]*/i, '')
-    .replace(/(?:^|[-_ ])S[1-9]\b/gi, ' ')
-    .replace(/\b20\d{2}[-/]20\d{2}\b/g, ' ')
-    .replace(/\b[A-Z]{2,5}[-_]?\d{3,4}\b/g, ' ')
+  const firstLine =
+    String(rawName || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0 && !/^\d{1,3}\s*%$/.test(l)) ?? String(rawName || '').trim();
+
+  let s = firstLine
+    .replace(/\s*\d{1,3}\s*%$/g, '')
+    .replace(/^\[[^\]]*20\d{2}[^\]]*\]\s*/g, '');
+
+  // Strip glued Omnes category/school tags concatenated without space by textContent
+  s = s.replace(
+    /([\p{L}\p{N})])(?:Sciences\s*&\s*Ing[ée]nierie|Sciences\s+Politiques|Humanit[ée]s|Responsabilit[ée]\s+soci[ée]tale|Relations\s+internationales|Management\s*&\s*Business|Finance\s*&\s*Banque|Communication\s*&\s*M[ée]dias|Digital\s*&\s*Tech).*$/iu,
+    '$1'
+  );
+
+  // Generic glued-tag boundary cutoff: lowercase/accent directly followed by Capitalized 4+ letter word
+  // (protects real CamelCase tech terms like JavaScript, PostgreSQL, PyTorch...)
+  const gluedMatch = s.match(/^(.{3,}?[\p{Ll}\p{N})])([\p{Lu}][\p{Ll}]{3,}.*)$/u);
+  if (gluedMatch) {
+    const tailWord = gluedMatch[2].match(/^[\p{Lu}][\p{L}\p{N}]*/u)?.[0] ?? '';
+    const fullToken = `${gluedMatch[1].match(/[\p{L}\p{N}]+$/u)?.[0] ?? ''}${tailWord}`;
+    if (!PRESERVED_TECH_CAMEL.has(fullToken) && !PRESERVED_TECH_CAMEL.has(tailWord)) {
+      s = gluedMatch[1];
+    }
+  }
+
+  // Drop subtitle after ":" when the meaningful part before ":" has at least 3 chars
+  const colonIdx = s.indexOf(':');
+  if (colonIdx >= 3) {
+    const beforeColon = s.slice(0, colonIdx).trim();
+    if (beforeColon.length >= 3) {
+      s = beforeColon;
+    }
+  }
+
+  // Strip promo prefixes, semester tags, academic years & Moodle technical codes
+  const cleaned = s
+    .replace(/^(?:ING\d|B\d|M\d|PGE\d|PREPA\d?)[-_ ]+/i, '')
     .replace(/[_|]+/g, ' ')
+    .replace(/(?:^|[-–—\s])Semestre\s*\d+\b/gi, ' ')
+    .replace(/(?:^|[-_ ])S[1-9]\b/gi, ' ')
+    .replace(/\b20\d{2}\s*[-/]\s*20\d{2}\b/g, ' ')
+    .replace(/\b20\d{2}\s+20\d{2}\b/g, ' ')
+    .replace(/\b[A-Z]{2,5}[-_]?\d{3,4}\b/g, ' ')
+    .replace(/([\p{L}]{4,})(\d)\b/gu, '$1 $2')
     .replace(/\s{2,}/g, ' ')
     .replace(/^[-–—\s]+|[-–—\s]+$/g, '')
     .trim();
-  return cleaned.length >= 2 ? cleaned : rawName.trim();
+
+  return cleaned.length >= 2 ? cleaned : firstLine.trim();
 }
 
 export async function rearrangeWorkspaceWithAi(params: {

@@ -612,9 +612,9 @@ body.sb-collapsed .sb-user-meta { display: none; }
    2. COURS, 3. QCM, 4. CALENDRIER, 5. MAIL, 6. TD, 7. NOTES
    ========================================================================== */
 .courses-flat { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px; align-items: start; }
-.flat-rail { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 24px; }
+.flat-rail { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 24px; min-width: 0; overflow: hidden; }
 .rail-btn {
-  display: flex; align-items: center; gap: 9px;
+  display: flex; align-items: center; gap: 9px; min-width: 0; max-width: 100%;
   height: 34px; padding: 0 12px; border-radius: 9999px;
   font-size: 13px; color: var(--text-2); text-align: left;
   transition: background var(--t), color var(--t);

@@ -34,10 +34,31 @@
       .trim();
   }
 
-  function tidyCourseCardTitle(t) {
-    return clean(t)
-      .replace(/\b(?:Sciences\s*&\s*Ing[ée]nierie|Sciences Politiques[^0-9]*|Management[^0-9]*)\b/gi, '')
-      .replace(/\d{1,3}\s*%$/g, '')
+  function tidyCourseCardTitle(raw) {
+    const firstLine =
+      String(raw || '')
+        .split(/\r?\n/)
+        .map((l) => clean(l))
+        .find((l) => l.length >= 2 && !/^\d{1,3}\s*%$/.test(l)) || clean(raw);
+
+    let s = firstLine
+      .replace(/\s*\d{1,3}\s*%$/g, '')
+      .replace(
+        /([\p{L}\p{N})])(?:Sciences\s*&\s*Ing[ée]nierie|Sciences\s+Politiques|Humanit[ée]s|Responsabilit[ée]\s+soci[ée]tale|Relations\s+internationales|Management\s*&\s*Business|Finance\s*&\s*Banque|Communication\s*&\s*M[ée]dias|Digital\s*&\s*Tech).*$/iu,
+        '$1'
+      );
+
+    const colonIdx = s.indexOf(':');
+    if (colonIdx >= 3) {
+      const before = s.slice(0, colonIdx).trim();
+      if (before.length >= 3) s = before;
+    }
+
+    return s
+      .replace(/[_|]+/g, ' ')
+      .replace(/\b20\d{2}\s*[-/ ]\s*20\d{2}\b/g, ' ')
+      .replace(/([\p{L}]{4,})(\d)\b/gu, '$1 $2')
+      .replace(/\s{2,}/g, ' ')
       .trim();
   }
 
@@ -169,8 +190,17 @@
       const id = u.searchParams.get('id');
       if (u.origin !== BASE || u.pathname !== '/course/view.php' || !validId(id)) continue;
       if (u.searchParams.has('section') || u.searchParams.has('lang')) continue;
+      const firstInnerLine =
+        typeof a.innerText === 'string' && a.innerText.trim()
+          ? a.innerText
+              .split(/\r?\n/)
+              .map(clean)
+              .find((l) => l.length >= 2 && !/^\d{1,3}\s*%$/.test(l))
+          : '';
+      const headingText = a.querySelector('h1,h2,h3,h4,.coursename,.multiline,.card-title')?.textContent || '';
       const options = [
-        a.querySelector('h2,h3,h4,.coursename,.multiline,.card-title')?.textContent,
+        headingText,
+        firstInnerLine,
         a.getAttribute('title'),
         a.getAttribute('aria-label'),
         a.textContent,

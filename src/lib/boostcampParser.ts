@@ -202,7 +202,12 @@ export function reconcileBoostcampCourses(
       subjects.push(subj);
       addedSubjects += 1;
     } else {
-      // Preserve student's customized name, enrich metadata safely
+      // Auto-heal polluted Boostcamp titles (colon subtitles / glued Omnes tags / academic years)
+      const reCleaned = cleanSubjectNameDeterministically(subj.name);
+      if (reCleaned !== subj.name) {
+        subj.name = reCleaned;
+        subj.shortName = reCleaned.split(' ').slice(0, 2).join(' ').slice(0, 18) || reCleaned.slice(0, 18);
+      }
       subj.boostcampCourseId = subj.boostcampCourseId || course.id;
       subj.boostcampUrl = subj.boostcampUrl || course.url;
       if (course.teachers?.length && (!subj.teachers || subj.teachers.length === 0)) {
