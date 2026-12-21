@@ -33,10 +33,13 @@ class BetterBoostcampDB extends Dexie {
 
 export const db = new BetterBoostcampDB();
 
+const SNAPSHOT_KEY = 'workspace-v6-clean';
+const LEGACY_SHOWCASE_KEY = 'workspace-v6';
+
 export async function saveWorkspaceSnapshot(payload: unknown): Promise<void> {
   try {
     await db.snapshots.put({
-      key: 'workspace-v6',
+      key: SNAPSHOT_KEY,
       updatedAt: new Date().toISOString(),
       payload: JSON.stringify(payload),
     });
@@ -47,7 +50,9 @@ export async function saveWorkspaceSnapshot(payload: unknown): Promise<void> {
 
 export async function loadWorkspaceSnapshot<T>(): Promise<T | null> {
   try {
-    const row = await db.snapshots.get('workspace-v6');
+    // Auto-purge legacy pre-Lot-1 showcase snapshot containing demo data
+    await db.snapshots.delete(LEGACY_SHOWCASE_KEY);
+    const row = await db.snapshots.get(SNAPSHOT_KEY);
     if (!row) return null;
     return JSON.parse(row.payload) as T;
   } catch {
@@ -57,7 +62,8 @@ export async function loadWorkspaceSnapshot<T>(): Promise<T | null> {
 
 export async function clearWorkspaceSnapshot(): Promise<void> {
   try {
-    await db.snapshots.delete('workspace-v6');
+    await db.snapshots.delete(SNAPSHOT_KEY);
+    await db.snapshots.delete(LEGACY_SHOWCASE_KEY);
     await db.fileBlobs.clear();
   } catch {
     // Ignore

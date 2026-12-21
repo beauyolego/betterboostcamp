@@ -1,4 +1,4 @@
-const CACHE_NAME = 'betterboostcamp-pwa-v6-20261221b';
+const CACHE_NAME = 'betterboostcamp-pwa-v6-20261221c';
 const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './logo-betterboostcamp.png'];
 
 self.addEventListener('install', (event) => {
