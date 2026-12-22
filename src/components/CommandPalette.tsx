@@ -9,6 +9,8 @@ import {
   GraduationCap,
   HeartHandshake,
   Mail,
+  MessageSquare,
+  MessageSquarePlus,
   Search,
   Settings,
   Sparkles,
@@ -186,6 +188,12 @@ export function CommandPalette({ isMobileMode = false }: CommandPaletteProps) {
             </Command.Item>
             <Command.Item className="cmd-item" onSelect={() => runAndClose(() => setView('homework'))}>
               <CheckSquare className="ic-sm" /> Voir tous les devoirs <span className="meta">Devoirs</span>
+            </Command.Item>
+            <Command.Item className="cmd-item" onSelect={() => runAndClose(() => setView('forum'))}>
+              <MessageSquare className="ic-sm" /> Forum ECE (Alertes campus, QCM promo, Q&A) <span className="meta">Forum</span>
+            </Command.Item>
+            <Command.Item className="cmd-item" onSelect={() => runAndClose(() => setView('feedback'))}>
+              <MessageSquarePlus className="ic-sm" /> Donner mon avis (Feedback devs) <span className="meta">Feedback</span>
             </Command.Item>
             <Command.Item className="cmd-item" onSelect={() => runAndClose(() => setView('profile'))}>
               <User className="ic-sm" /> Mon profil & badges <span className="meta">Profil</span>

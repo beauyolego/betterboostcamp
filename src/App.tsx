@@ -14,7 +14,9 @@ import { CalendarView } from '@/features/calendar/CalendarView';
 import { HomeworkView } from '@/features/homework/HomeworkView';
 import { GradesView } from '@/features/grades/GradesView';
 import { MailView } from '@/features/mail/MailView';
-import { AssosView, ProjectsView, TdView } from '@/features/collab/CollabViews';
+import { ForumView } from '@/features/forum/ForumView';
+import { FeedbackView } from '@/features/feedback/FeedbackView';
+import { AssosView, ProjectsView } from '@/features/collab/CollabViews';
 import { ProfileView, SyncView } from '@/features/profile/ProfileViews';
 import { SettingsView } from '@/features/settings/SettingsView';
 import { AdminView, DevView } from '@/features/admin/AdminDevViews';
@@ -34,7 +36,9 @@ const VIEW_TITLES: Record<AppView, string> = {
   homework: 'Devoirs',
   grades: 'Notes',
   mail: 'Boîte mail',
-  td: 'Canal TD',
+  forum: 'Forum',
+  td: 'Forum',
+  feedback: 'Feedback',
   projects: 'Projets',
   assos: 'Assos',
   profile: 'Mon profil',
@@ -250,7 +254,8 @@ export function App() {
             {view === 'homework' && <HomeworkView />}
             {view === 'grades' && <GradesView />}
             {view === 'mail' && <MailView isMobileMode={isMobileMode} />}
-            {view === 'td' && <TdView />}
+            {(view === 'forum' || view === 'td') && <ForumView />}
+            {view === 'feedback' && <FeedbackView />}
             {view === 'projects' && <ProjectsView />}
             {view === 'assos' && <AssosView />}
             {view === 'profile' && <ProfileView />}

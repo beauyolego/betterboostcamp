@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
   Download,
@@ -9,6 +9,8 @@ import {
   Lock,
   LogIn,
   Megaphone,
+  MessageSquareHeart,
+  RefreshCw,
   Save,
   Shield,
   Smartphone,
@@ -17,7 +19,8 @@ import {
 import { useAppStore } from '@/store/useAppStore';
 import { buildSupportExportJson } from '@/lib/petition';
 import { isSupabaseConfigured } from '@/lib/supabaseClient';
-import type { FeatureFlags, UserRole } from '@/lib/types';
+import { fetchUserFeedbacksDevCloud } from '@/lib/communityClient';
+import type { FeatureFlags, UserFeedbackEntry, UserRole } from '@/lib/types';
 
 export function AdminView() {
   const reports = useAppStore((s) => s.reports);
@@ -249,6 +252,33 @@ export function DevView({ isMobileMode = false, isPcDevFrame = false, onGoLandin
   const setOnboardingOpen = useAppStore((s) => s.setOnboardingOpen);
 
   const [selectorsDraft, setSelectorsDraft] = useState(remoteSelectors);
+  const [feedbacks, setFeedbacks] = useState<UserFeedbackEntry[]>([]);
+  const [fbLoading, setFbLoading] = useState(false);
+
+  const loadFeedbacks = async () => {
+    if (!isSupabaseConfigured || !cloudConnected) return;
+    setFbLoading(true);
+    try {
+      const list = await fetchUserFeedbacksDevCloud();
+      setFeedbacks(list);
+    } finally {
+      setFbLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadFeedbacks();
+  }, [cloudConnected]);
+
+  const exportFeedbacksJson = () => {
+    const blob = new Blob([JSON.stringify(feedbacks, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `betterboostcamp-feedbacks-${feedbacks.length}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // Console Dev strictement indisponible sur vrai mobile (v2.11)
   if (isMobileMode && !isPcDevFrame) {
@@ -494,7 +524,65 @@ export function DevView({ isMobileMode = false, isPcDevFrame = false, onGoLandin
           />
         </section>
 
-        {/* 5. Journal d'audit */}
+        {/* 5. Retours utilisateurs (Feedbacks — strictement privés Devs) */}
+        <section className="editorial-section">
+          <div className="sec-head">
+            <h2 className="sec-h2" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <MessageSquareHeart className="ic-sm" style={{ color: 'var(--brand)' }} />
+              Retours utilisateurs (Feedbacks)
+            </h2>
+            <div className="toolbar-grp">
+              <span className="mono dim" style={{ fontSize: 12 }}>{feedbacks.length} retour(s)</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={fbLoading}
+                onClick={() => void loadFeedbacks()}
+              >
+                <RefreshCw className="ic-sm" /> {fbLoading ? 'Chargement…' : 'Actualiser'}
+              </button>
+              {feedbacks.length > 0 && (
+                <button type="button" className="btn btn-sm" onClick={exportFeedbacksJson}>
+                  <Download className="ic-sm" /> JSON
+                </button>
+              )}
+            </div>
+          </div>
+
+          {feedbacks.length === 0 ? (
+            <div className="dim" style={{ fontSize: 13 }}>
+              Aucun feedback utilisateur enregistré pour le moment (visibles uniquement par les comptes Dev via RLS Supabase).
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {feedbacks.map((fb) => (
+                <div key={fb.id} className="panel panel-pad" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className="role-pill is-admin">{fb.promo}</span>
+                      <strong style={{ fontSize: 13 }}>{fb.q1Feeling}</strong>
+                    </div>
+                    <span className="mono dim" style={{ fontSize: 11 }}>
+                      {new Date(fb.createdAt).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </div>
+                  <div className="dim" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
+                    <div><strong>Synchro / bugs :</strong> {fb.q2Sync}</div>
+                    <div><strong>Plus utile :</strong> {fb.q3Useful}</div>
+                    <div><strong>Manquant :</strong> {fb.q4Missing}</div>
+                  </div>
+                  {fb.q5Comment && (
+                    <div style={{ fontSize: 13, paddingTop: 4, borderTop: '1px solid var(--line-soft)' }}>
+                      « {fb.q5Comment} »
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* 6. Journal d'audit */}
         <section className="editorial-section">
           <div className="sec-head">
             <h2 className="sec-h2">Journal d’audit immuable</h2>

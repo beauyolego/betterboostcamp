@@ -9,6 +9,8 @@ export type AppView =
   | 'homework'
   | 'grades'
   | 'mail'
+  | 'forum'
+  | 'feedback'
   | 'td'
   | 'projects'
   | 'assos'
@@ -17,6 +19,70 @@ export type AppView =
   | 'settings'
   | 'admin'
   | 'dev';
+
+export type PromoLevel = 'ING1' | 'ING2' | 'ING3' | 'ING4' | 'ING5' | 'AUTRE';
+export type CampusBuilding = 'Eiffel 1' | 'Eiffel 2' | 'Eiffel 3' | 'Eiffel 4' | 'Coeur Defense';
+export type CampusAlertCategory = 'free_room' | 'study_crowd' | 'dining_crowd' | 'gear_loan';
+
+export interface ForumReplyItem {
+  id: string;
+  postId: string;
+  authorName: string;
+  body: string;
+  upvotes: number;
+  createdAt: string;
+}
+
+export interface ForumPostItem {
+  id: string;
+  authorId?: string;
+  authorName: string;
+  promo: PromoLevel;
+  subjectName: string;
+  title: string;
+  body: string;
+  resolved: boolean;
+  upvotes: number;
+  createdAt: string;
+  replies: ForumReplyItem[];
+}
+
+export interface CampusAlertItem {
+  id: string;
+  authorName: string;
+  category: CampusAlertCategory;
+  campus: CampusBuilding;
+  locationLabel: string;
+  crowdLevel: string;
+  details: string;
+  status: 'active' | 'occupied' | 'resolved';
+  confirmations: number;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface PromoQcmItem {
+  id: string;
+  authorName: string;
+  promo: PromoLevel;
+  subjectName: string;
+  title: string;
+  questionCount: number;
+  pack: QcmPack;
+  downloads: number;
+  createdAt: string;
+}
+
+export interface UserFeedbackEntry {
+  id: string;
+  promo: string;
+  q1Feeling: string;
+  q2Sync: string;
+  q3Useful: string;
+  q4Missing: string;
+  q5Comment: string;
+  createdAt: string;
+}
 
 export type PublicRoute = 'landing' | 'app' | 'privacy' | 'support';
 

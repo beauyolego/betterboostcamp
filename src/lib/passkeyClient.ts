@@ -14,8 +14,41 @@ export interface EnrolledPasskey {
   lastUsedAt: string | null;
 }
 
+export const BB_HAS_SIGNED_IN_KEY = 'bb_has_signed_in_v1';
+
 export function isPasskeySupported(): boolean {
   return typeof window !== 'undefined' && window.isSecureContext && browserSupportsWebAuthn();
+}
+
+export function hasDeviceSignedInBefore(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(BB_HAS_SIGNED_IN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markDeviceSignedIn(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BB_HAS_SIGNED_IN_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Hard rule:
+ * - A student who has NEVER signed in on this device MUST NEVER see Passkey login.
+ * - A student who HAS already signed in MUST ALWAYS be offered Passkey login (when supported).
+ */
+export function shouldOfferPasskeyLogin(
+  hasSignedInBefore: boolean,
+  authMode: 'signup' | 'login',
+  passkeySupported: boolean
+): boolean {
+  return Boolean(hasSignedInBefore && authMode === 'login' && passkeySupported);
 }
 
 export function detectDefaultDeviceName(): string {

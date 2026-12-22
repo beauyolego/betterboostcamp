@@ -14,6 +14,7 @@ import {
   LogOut,
   Mail,
   MessageSquare,
+  MessageSquarePlus,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -102,8 +103,7 @@ export function Sidebar({ isMobileMode }: SidebarProps) {
   ];
 
   const navSoon: Array<{ id: AppView; label: string; icon: typeof Users; toastMsg: string }> = [
-    { id: 'td', label: 'Canal TD', icon: MessageSquare, toastMsg: 'Canal TD — bientôt disponible (Lot 2 Supabase)' },
-    { id: 'projects', label: 'Projets', icon: Users, toastMsg: 'Projets — bientôt disponible (Lot 2 Supabase)' },
+    { id: 'projects', label: 'Projets', icon: Users, toastMsg: 'Projets — bientôt disponible' },
     { id: 'assos', label: 'Assos', icon: UserPlus, toastMsg: 'Assos (Glyps) — bientôt connecté' },
   ];
 
@@ -224,6 +224,16 @@ export function Sidebar({ isMobileMode }: SidebarProps) {
             {unreadP1Count > 0 && <span className="nav-num is-brand">{unreadP1Count}</span>}
           </button>
 
+          <button
+            type="button"
+            className={`nav-btn ${view === 'forum' || view === 'td' ? 'active' : ''}`}
+            onClick={() => go('forum')}
+            title="Forum ECE (Alertes campus, QCM promo, Q&A)"
+          >
+            <MessageSquare className="ic" />
+            <span className="lbl">Forum</span>
+          </button>
+
           {navSoon.map((item) => {
             const Icon = item.icon;
             return (
@@ -257,6 +267,16 @@ export function Sidebar({ isMobileMode }: SidebarProps) {
               <span>{simulatedOffline ? 'Hors ligne · Cache' : 'Synchronisation…'}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            className={`sb-foot-btn ${view === 'feedback' ? 'open' : ''}`}
+            onClick={() => go('feedback')}
+            title="Donner mon avis aux devs (5 questions)"
+          >
+            <MessageSquarePlus className="ic" />
+            <span className="lbl">Feedback</span>
+          </button>
 
           <button
             type="button"

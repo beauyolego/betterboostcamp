@@ -4,7 +4,7 @@ import { buildCorrectedIcs, convertIcsToScheduleEvents, getCurrentAcademicYear, 
 import { parseBulletinText } from './bulletin';
 import { AiRearrangePlanSchema, cleanSubjectNameDeterministically, verifyHighlightInFile } from './aiClient';
 import { isSupabaseConfigured, isValidEceEmail } from './supabaseClient';
-import { detectDefaultDeviceName } from './passkeyClient';
+import { detectDefaultDeviceName, shouldOfferPasskeyLogin } from './passkeyClient';
 import { probeOneDriveAccess } from './oneDriveClient';
 import {
   convertLegacyV5StorageToLot3Payload,
@@ -508,5 +508,17 @@ describe('Lot 3 Boostcamp bridge, TD detector, v5 migration, Planning Omnes & Ma
     expect(parsed[0].items.length).toBe(2);
     expect(parsed[0].items[0].value).toBe(13);
     expect(parsed[0].items[1].value).toBe(15);
+  });
+
+  it('strictly hides Passkey login for first-time users and always offers it for returning users', () => {
+    // First-time user: NEVER show Passkey login
+    expect(shouldOfferPasskeyLogin(false, 'signup', true)).toBe(false);
+    expect(shouldOfferPasskeyLogin(false, 'login', true)).toBe(false);
+    // Returning user on signup ("Autre compte") tab: hidden
+    expect(shouldOfferPasskeyLogin(true, 'signup', true)).toBe(false);
+    // Returning user on login tab with WebAuthn support: ALWAYS offered
+    expect(shouldOfferPasskeyLogin(true, 'login', true)).toBe(true);
+    // Returning user on browser without WebAuthn support: gracefully hidden
+    expect(shouldOfferPasskeyLogin(true, 'login', false)).toBe(false);
   });
 });

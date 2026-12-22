@@ -58,7 +58,9 @@ import {
 } from '@/lib/supabaseClient';
 import {
   deleteMyPasskey,
+  isPasskeySupported,
   listMyPasskeys,
+  markDeviceSignedIn,
   registerDevicePasskey,
   verifyDevStepUpPasskey,
   type EnrolledPasskey,
@@ -218,6 +220,7 @@ interface AppStore extends PersistedData {
   cmdOpen: boolean;
   supportModalOpen: boolean;
   onboardingOpen: boolean;
+  passkeySetupPromptOpen: boolean;
   syncing: boolean;
   syncProgress: number | null;
   syncStatusText: string;
@@ -252,6 +255,7 @@ interface AppStore extends PersistedData {
   setCmdOpen: (open: boolean) => void;
   setSupportModalOpen: (open: boolean) => void;
   setOnboardingOpen: (open: boolean) => void;
+  setPasskeySetupPromptOpen: (open: boolean) => void;
   showToast: (msg: string) => void;
   triggerSync: () => void;
   runBoostcampSyncFromHome: () => void;
@@ -433,6 +437,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   cmdOpen: false,
   supportModalOpen: false,
   onboardingOpen: false,
+  passkeySetupPromptOpen: false,
   syncing: false,
   syncProgress: null,
   syncStatusText: '',
@@ -581,6 +586,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setCmdOpen: (cmdOpen) => set({ cmdOpen }),
   setSupportModalOpen: (supportModalOpen) => set({ supportModalOpen }),
   setOnboardingOpen: (onboardingOpen) => set({ onboardingOpen }),
+  setPasskeySetupPromptOpen: (passkeySetupPromptOpen) => set({ passkeySetupPromptOpen }),
 
   showToast: (msg) => {
     if (toastTimer) clearTimeout(toastTimer);
@@ -1272,6 +1278,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   completeOnboarding: (email, pseudo, authMethod, tdGroup) => {
     const cleanEmail = email.trim().toLowerCase();
     const { firstName, lastName } = deriveNameFromEmail(cleanEmail || 'etudiant.ece@edu.ece.fr');
+    markDeviceSignedIn();
     set((s) => ({
       profile: {
         ...s.profile,
@@ -1354,6 +1361,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
           }
         : {};
 
+    markDeviceSignedIn();
+    const dismissedPrompt =
+      typeof window !== 'undefined' && window.sessionStorage.getItem('bb_passkey_prompt_dismissed') === '1';
+    const shouldPromptPasskeySetup = passkeys.length === 0 && isPasskeySupported() && !dismissedPrompt;
+
     set({
       cloudUserId: uid,
       cloudConnected: true,
@@ -1362,6 +1374,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       devPasskeyRequired: Boolean(serverProf?.dev_passkey_required),
       profile: nextProfile,
       onboardingOpen: false,
+      passkeySetupPromptOpen: shouldPromptPasskeySetup,
       supportSignatures: cloudSigs.length > 0 ? cloudSigs : get().supportSignatures,
       ...wsPatch,
     });
@@ -1383,9 +1396,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const uid = get().cloudUserId;
     if (uid) {
       const next = await listMyPasskeys(uid);
-      set({ enrolledPasskeys: next });
+      set({ enrolledPasskeys: next, passkeySetupPromptOpen: false });
+    } else {
+      set({ passkeySetupPromptOpen: false });
     }
-    get().showToast('Clé d’accès Face ID / Touch ID activée sur cet appareil');
+    get().showToast('Passkey (Apple / Google / Microsoft) activée sur cet appareil');
     return true;
   },
 
